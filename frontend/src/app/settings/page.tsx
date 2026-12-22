@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type SettingField, type SettingsView } from "@/lib/api";
-import { Button, Card, ErrorBox, inputCls, Notice, PageHeader } from "@/components/ui";
+import { Button, Card, inputCls, Notice, OfflineBox, PageHeader } from "@/components/ui";
+import Mascot from "@/components/Mascot";
 
 type Values = Record<string, unknown>;
 
@@ -35,8 +36,8 @@ const FREE_HINT: Record<string, string> = {
 
 export default function SettingsPage() {
   const q = useQuery({ queryKey: ["settings"], queryFn: api.settings });
-  if (q.isError) return <ErrorBox msg="Không kết nối được backend (uvicorn cổng 8000)." />;
-  if (!q.data) return <p className="text-sm text-zinc-500">Đang tải…</p>;
+  if (q.isError) return <OfflineBox />;
+  if (!q.data) return <p className="text-sm text-muted">Đang tải…</p>;
   return <SettingsForm key={JSON.stringify(q.data.fields.map((f) => [f.key, f.value]))} data={q.data} />;
 }
 
@@ -70,7 +71,7 @@ function SettingsForm({ data }: { data: SettingsView }) {
   const dirty = Object.keys(edits).length > 0;
 
   return (
-    <div className="space-y-6 pb-24">
+    <div className="max-w-5xl space-y-5">
       <PageHeader
         title="Cài đặt AI & API key"
         desc="Chọn bản miễn phí hoặc nhập API key để dùng AI trả phí. Lưu xong là dùng ngay, không cần sửa code."
@@ -84,9 +85,9 @@ function SettingsForm({ data }: { data: SettingsView }) {
           <Card key={g.id} className="p-5">
             <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h2 className="font-semibold">{g.label}</h2>
-                <p className="text-sm text-zinc-500">{g.desc}</p>
-                {FREE_HINT[g.id] && <p className="mt-1 text-xs text-emerald-700">{FREE_HINT[g.id]}</p>}
+                <h2 className="text-xl font-black">{g.label}</h2>
+                <p className="text-sm text-muted">{g.desc}</p>
+                {FREE_HINT[g.id] && <p className="mt-1 text-[13px] font-medium text-accent-strong">{FREE_HINT[g.id]}</p>}
               </div>
               {g.id !== "render" && (
                 <Button variant="secondary" onClick={() => test(g.id)} disabled={dirty || t === "pending"}>
@@ -95,7 +96,7 @@ function SettingsForm({ data }: { data: SettingsView }) {
               )}
             </div>
             {dirty && t === undefined && g.id !== "render" && (
-              <p className="mb-3 text-xs text-zinc-400">Lưu thay đổi trước khi kiểm tra.</p>
+              <p className="mb-3 text-[13px] text-muted">Lưu thay đổi trước khi kiểm tra.</p>
             )}
             {t && t !== "pending" && <div className="mb-3"><Notice msg={t.message} tone={t.ok ? "ok" : "error"} /></div>}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -118,15 +119,15 @@ function SettingsForm({ data }: { data: SettingsView }) {
         );
       })}
 
-      <div className="fixed bottom-0 left-56 right-0 border-t border-zinc-200 bg-white/95 px-8 py-3 backdrop-blur">
-        <div className="flex items-center gap-3">
-          <Button onClick={() => save.mutate()} disabled={!dirty || save.isPending}>
-            {save.isPending ? "Đang lưu…" : "💾 Lưu cài đặt"}
+      <div className="sticky bottom-3 z-20 rounded-2xl border border-line bg-surface px-4 py-3 shadow-xl">
+        <div className="flex flex-wrap items-center gap-3">
+          <Button icon="save" onClick={() => save.mutate()} disabled={!dirty || save.isPending}>
+            {save.isPending ? "Đang lưu…" : "Lưu cài đặt"}
           </Button>
           <Button variant="ghost" onClick={() => setEdits({})} disabled={!dirty}>
             Hủy thay đổi
           </Button>
-          <span className="text-xs text-zinc-500">
+          <span className="text-[13px] text-muted">
             {dirty ? `${Object.keys(edits).length} mục chưa lưu` : "Key được lưu trong database trên máy bạn và luôn hiển thị ẩn."}
           </span>
         </div>
@@ -172,18 +173,25 @@ function FieldInput({
           type={show ? "text" : "password"}
           value={current}
           onChange={(e) => onChange(e.target.value)}
-          placeholder={field.is_set ? `đã lưu ${field.value} · nhập để thay` : "dán API key vào đây"}
+          placeholder={field.is_set ? `đã lưu ${field.value}, nhập để thay` : "dán API key vào đây"}
           autoComplete="off"
           className={inputCls}
         />
-        <button type="button" onClick={() => setShow(!show)} className="text-xs text-zinc-500" title="Hiện/ẩn">
+        <button type="button" onClick={() => setShow(!show)} className="px-1 text-[13px] text-muted hover:text-ink" title="Hiện hoặc ẩn key">
           {show ? "Ẩn" : "Hiện"}
         </button>
         {field.is_set && field.source === "db" && (
-          <button type="button" onClick={() => onChange(null)} className="text-xs text-red-600" title="Xóa key đã lưu">
+          <button type="button" onClick={() => onChange(null)} className="px-1 text-[13px] text-accent-strong hover:underline" title="Xóa key đã lưu">
             Xóa
           </button>
         )}
+      </div>
+    );
+  } else if (field.key === "render.mascot_color") {
+    input = (
+      <div className="flex items-center gap-3">
+        <input type="color" value={String(value || "#ff9f45")} onChange={(e) => onChange(e.target.value)} className="h-11 w-16 cursor-pointer rounded-lg border border-line bg-surface p-1" />
+        <Mascot size={62} mood="proud" color={String(value || "#ff9f45")} />
       </div>
     );
   } else if (field.type === "textarea") {
@@ -194,7 +202,9 @@ function FieldInput({
     input = (
       <input
         type={field.type === "number" ? "number" : "text"}
-        step={field.type === "number" ? "0.05" : undefined}
+        min={field.type === "number" ? 0 : undefined}
+        step={field.type === "number" ? "any" : undefined}
+        spellCheck={false}
         value={value == null ? "" : String(value)}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
@@ -205,13 +215,13 @@ function FieldInput({
 
   return (
     <label className={`block space-y-1 ${wide ? "md:col-span-2" : ""}`}>
-      <span className="flex items-center gap-2 text-xs font-medium text-zinc-600">
+      <span className="flex items-center gap-2 text-[13px] font-medium">
         {field.label}
-        {edited && <span className="rounded bg-amber-100 px-1 text-[10px] text-amber-800">chưa lưu</span>}
-        {!edited && source && <span className="text-[10px] font-normal text-zinc-400">({source})</span>}
+        {edited && <span className="rounded bg-accent px-1.5 text-[11px] font-bold text-onaccent">chưa lưu</span>}
+        {!edited && source && <span className="text-xs font-normal text-muted">({source})</span>}
       </span>
       {input}
-      {field.help && <span className="block text-xs text-zinc-400">{field.help}</span>}
+      {field.help && <span className="block text-xs text-muted">{field.help}</span>}
     </label>
   );
 }

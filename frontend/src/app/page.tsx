@@ -3,11 +3,12 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, fmtNum, fmtTime, SOURCE_LABEL, UNIT_LABEL, type Source } from "@/lib/api";
+import { Button, Card, Empty, ErrorBox, inputCls, OfflineBox, PageHeader, stageStyle, Tag } from "@/components/ui";
 
-const SOURCE_STYLE: Record<Source, string> = {
-  youtube: "bg-red-50 text-red-700 ring-red-200",
-  google_trends: "bg-blue-50 text-blue-700 ring-blue-200",
-  tiktok: "bg-zinc-100 text-zinc-800 ring-zinc-300",
+const SOURCE_STAGE: Record<Source, string> = {
+  youtube: "--s-fail",
+  google_trends: "--s-build",
+  tiktok: "--s-review",
 };
 
 export default function TrendsPage() {
@@ -43,62 +44,50 @@ export default function TrendsPage() {
 
   return (
     <div className="space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold">Xu hướng</h1>
-          <p className="text-sm text-zinc-500">
-            Topic đang lên, sắp theo tốc độ tăng giữa hai lần thu thập gần nhất.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-zinc-200 bg-white px-3 py-2">
-          {(sources.data?.sources ?? []).map((s) => (
-            <label key={s} className="flex items-center gap-1.5 text-sm">
-              <input
-                type="checkbox"
-                checked={chosen.includes(s)}
-                onChange={(e) =>
-                  setPicked(e.target.checked ? [...chosen, s] : chosen.filter((x) => x !== s))
-                }
-              />
-              {SOURCE_LABEL[s]}
-            </label>
-          ))}
-          <button
-            onClick={() => crawl.mutate()}
-            disabled={!chosen.length || crawl.isPending || !!activeJob}
-            className="rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-40"
-          >
-            {activeJob ? `Đang thu thập (job #${activeJob.id})…` : "Thu thập ngay"}
-          </button>
-        </div>
-      </header>
+      <PageHeader title="Xu hướng" desc="Chủ đề đang lên, sắp theo tốc độ tăng giữa hai lần thu thập gần nhất. Thu thập không tốn tiền AI.">
+        <Button icon="retry" onClick={() => crawl.mutate()} disabled={!chosen.length || crawl.isPending || !!activeJob}>
+          {activeJob ? "Đang thu thập…" : "Thu thập ngay"}
+        </Button>
+      </PageHeader>
 
       {crawl.isError && <ErrorBox msg={(crawl.error as Error).message} />}
-      {sources.isError && (
-        <ErrorBox msg="Không kết nối được backend. Kiểm tra uvicorn đang chạy ở cổng 8000." />
-      )}
+      {sources.isError && <OfflineBox />}
 
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {(["google_trends", "youtube", "tiktok"] as Source[]).map((s) => {
+      <fieldset className="flex flex-wrap gap-3">
+        <legend className="sr-only">Nguồn thu thập</legend>
+        {(sources.data?.sources ?? []).map((s) => {
           const st = stats.data?.find((x) => x.source === s);
+          const on = chosen.includes(s);
           return (
-            <div key={s} className="rounded-lg border border-zinc-200 bg-white p-4">
-              <p className="text-sm text-zinc-500">{SOURCE_LABEL[s]}</p>
-              <p className="mt-1 text-2xl font-semibold tabular-nums">{fmtNum(st?.snapshots ?? 0)}</p>
-              <p className="text-xs text-zinc-500">
-                bản ghi · lần cuối {st?.last_scraped_at ? fmtTime(st.last_scraped_at) : "chưa có"}
-              </p>
-            </div>
+            <label
+              key={s}
+              style={stageStyle(SOURCE_STAGE[s])}
+              className={`flex cursor-pointer items-center gap-3 rounded-2xl px-4 py-3 ${on ? "stage-tint" : "bg-surface"}`}
+            >
+              <input
+                type="checkbox"
+                className="size-5 accent-[var(--stage)]"
+                checked={on}
+                onChange={(e) => setPicked(e.target.checked ? [...chosen, s] : chosen.filter((x) => x !== s))}
+              />
+              <span>
+                <span className="block font-bold">{SOURCE_LABEL[s]}</span>
+                <span className="block text-[13px] text-muted">
+                  {st?.last_scraped_at ? `Lần cuối ${fmtTime(st.last_scraped_at)}` : "Chưa thu thập lần nào"}
+                </span>
+              </span>
+            </label>
           );
         })}
-      </section>
+      </fieldset>
 
-      <section className="rounded-lg border border-zinc-200 bg-white">
-        <div className="flex flex-wrap items-center gap-3 border-b border-zinc-200 px-4 py-3">
+      <Card>
+        <div className="flex flex-wrap items-center gap-3 px-4 py-4">
           <select
             value={source}
             onChange={(e) => setSource(e.target.value)}
-            className="rounded-md border border-zinc-300 px-2 py-1 text-sm"
+            aria-label="Lọc theo nguồn"
+            className={`${inputCls} !w-auto`}
           >
             <option value="">Tất cả nguồn</option>
             {(sources.data?.sources ?? []).map((s) => (
@@ -111,62 +100,59 @@ export default function TrendsPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Tìm theo tiêu đề hoặc hashtag…"
-            className="w-72 rounded-md border border-zinc-300 px-2 py-1 text-sm"
+            aria-label="Tìm xu hướng"
+            className={`${inputCls} sm:!w-72`}
           />
-          <span className="ml-auto text-xs text-zinc-500">{rows.length} mục · 48 giờ gần nhất</span>
+          <span className="ml-auto text-[13px] text-muted">{rows.length} mục trong 48 giờ gần nhất</span>
         </div>
 
         {trends.isLoading ? (
-          <p className="p-6 text-sm text-zinc-500">Đang tải…</p>
+          <p className="p-6 text-sm text-muted">Đang tải…</p>
         ) : rows.length === 0 ? (
-          <p className="p-6 text-sm text-zinc-500">
-            Chưa có dữ liệu. Bấm <b>Thu thập ngay</b> (cần worker đang chạy).
-          </p>
+          <Empty title="Chưa có xu hướng nào">Bấm Thu thập ngay để lấy dữ liệu mới.</Empty>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-zinc-50 text-left text-xs uppercase text-zinc-500">
+              <thead className="text-left text-[13px] text-muted">
                 <tr>
-                  <th className="px-4 py-2">#</th>
-                  <th className="px-4 py-2">Topic</th>
+                  <th className="px-4 py-2">Hạng</th>
+                  <th className="px-4 py-2">Chủ đề</th>
                   <th className="px-4 py-2">Nguồn</th>
                   <th className="px-4 py-2 text-right">Hiện tại</th>
                   <th className="px-4 py-2 text-right">Tăng / giờ</th>
                   <th className="px-4 py-2 text-right">% tăng</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="divide-y divide-line">
                 {rows.map((t) => (
-                  <tr key={`${t.source}:${t.item_id}`} className="align-top hover:bg-zinc-50">
-                    <td className="px-4 py-2.5 tabular-nums text-zinc-500">{t.rank ?? "—"}</td>
+                  <tr key={`${t.source}:${t.item_id}`} className="align-top hover:bg-sunken">
+                    <td className="px-4 py-2.5 tabular-nums text-muted">{t.rank ?? "—"}</td>
                     <td className="max-w-xl px-4 py-2.5">
-                      <a href={t.url} target="_blank" rel="noreferrer" className="font-medium hover:underline">
+                      <a href={t.url} target="_blank" rel="noreferrer" className="break-words font-bold hover:underline">
                         {t.title}
                       </a>
                       {t.description && (
-                        <p className="mt-0.5 line-clamp-1 text-xs text-zinc-500">{t.description}</p>
+                        <p className="mt-0.5 line-clamp-1 text-xs text-muted">{t.description}</p>
                       )}
                       {t.hashtags.length > 0 && (
-                        <p className="mt-1 line-clamp-1 text-xs text-zinc-400">
+                        <p className="mt-1 line-clamp-1 text-xs text-muted">
                           {t.hashtags.slice(0, 6).join(" ")}
                         </p>
                       )}
                     </td>
                     <td className="px-4 py-2.5">
-                      <span className={`rounded px-1.5 py-0.5 text-xs ring-1 ${SOURCE_STYLE[t.source]}`}>
-                        {SOURCE_LABEL[t.source]}
-                      </span>
-                      {t.category && <p className="mt-1 text-xs text-zinc-500">{t.category}</p>}
+                      <Tag stage={SOURCE_STAGE[t.source]}>{SOURCE_LABEL[t.source]}</Tag>
+                      {t.category && <p className="mt-1 text-xs text-muted">{t.category}</p>}
                     </td>
                     <td className="px-4 py-2.5 text-right tabular-nums">
                       {fmtNum(t.views)}
-                      <p className="text-xs text-zinc-400">{UNIT_LABEL[t.metric_unit]}</p>
+                      <p className="text-xs text-muted">{UNIT_LABEL[t.metric_unit]}</p>
                     </td>
                     <td className="px-4 py-2.5 text-right tabular-nums">
                       {t.velocity_per_hour == null ? (
-                        <span className="text-xs text-zinc-400">cần 2 lần thu thập</span>
+                        <span className="text-xs text-muted">cần 2 lần thu thập</span>
                       ) : (
-                        <span className={t.velocity_per_hour > 0 ? "text-emerald-700" : "text-zinc-500"}>
+                        <span className={t.velocity_per_hour > 0 ? "font-bold" : "text-muted"}>
                           {t.velocity_per_hour > 0 ? "+" : ""}
                           {fmtNum(t.velocity_per_hour)}
                         </span>
@@ -181,11 +167,7 @@ export default function TrendsPage() {
             </table>
           </div>
         )}
-      </section>
+      </Card>
     </div>
   );
-}
-
-function ErrorBox({ msg }: { msg: string }) {
-  return <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{msg}</p>;
 }
