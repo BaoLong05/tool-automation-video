@@ -4,20 +4,12 @@ import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, fmtTime, type Notification } from "@/lib/api";
-
-const ICON: Record<string, string> = {
-  topic_suggested: "💡",
-  script_ready: "📝",
-  video_ready: "🎬",
-  published: "🚀",
-  job_failed: "⚠️",
-  info: "ℹ️",
-};
+import Icon from "./Icon";
 
 function linkFor(n: Notification): string {
   if (n.kind === "video_ready") return "/approval";
   if (n.kind === "job_failed" && n.video_id) return "/videos";
-  if (n.video_id) return "/topics";
+  if (n.video_id) return `/topics?video=${n.video_id}`;
   return "/jobs";
 }
 
@@ -35,51 +27,52 @@ export default function NotificationBell() {
     <div className="relative">
       <button
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-sm text-zinc-700 hover:bg-zinc-100"
-        aria-label="Thông báo"
+        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[15px] hover:bg-sunken"
+        aria-expanded={open}
       >
-        <span>🔔 Thông báo</span>
+        <Icon name="bell" />
+        <span>Thông báo</span>
         {unread > 0 && (
-          <span className="rounded-full bg-red-600 px-1.5 text-[11px] font-semibold text-white tabular-nums">
+          <span className="ml-auto rounded-full bg-[#c4243a] px-2 text-xs font-bold text-white tabular-nums">
             {unread > 99 ? "99+" : unread}
           </span>
         )}
       </button>
       {open && (
-        <div className="absolute left-full top-0 z-50 ml-2 w-96 rounded-lg border border-zinc-200 bg-white shadow-lg">
-          <div className="flex items-center justify-between border-b border-zinc-200 px-3 py-2">
-            <p className="text-sm font-medium">Thông báo</p>
+        <div className="absolute bottom-full left-0 z-50 mb-2 w-full overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl lg:bottom-0 lg:left-full lg:mb-0 lg:ml-3 lg:w-96">
+          <div className="flex items-center justify-between border-b border-line px-4 py-3">
+            <p className="font-bold">Thông báo</p>
             <div className="flex gap-2">
-              <button className="text-xs text-zinc-600 hover:underline" onClick={() => read.mutate(undefined)}>
+              <button className="text-[13px] text-accent-strong hover:underline" onClick={() => read.mutate(undefined)}>
                 Đánh dấu đã đọc
               </button>
-              <button className="text-xs text-zinc-500" onClick={() => setOpen(false)}>
+              <button className="text-[13px] text-muted hover:underline" onClick={() => setOpen(false)}>
                 Đóng
               </button>
             </div>
           </div>
-          <ul className="max-h-[70vh] divide-y divide-zinc-100 overflow-y-auto">
+          <ul className="max-h-[60vh] divide-y divide-line overflow-y-auto overscroll-contain">
             {(q.data?.items ?? []).map((n) => (
-              <li key={n.id} className={n.read_at ? "bg-white" : "bg-amber-50/50"}>
+              <li key={n.id} className={n.read_at ? "" : "bg-sunken"}>
                 <Link
                   href={linkFor(n)}
                   onClick={() => {
                     setOpen(false);
                     if (!n.read_at) read.mutate([n.id]);
                   }}
-                  className="block px-3 py-2 hover:bg-zinc-50"
+                  className="block px-4 py-2.5 hover:bg-sunken"
                 >
-                  <p className="line-clamp-3 whitespace-pre-line text-sm text-zinc-800">
-                    {ICON[n.kind] ?? "•"} {n.text.split("\n").slice(0, 3).join("\n")}
+                  <p className="line-clamp-3 whitespace-pre-line break-words text-sm">
+                    {n.text.split("\n").slice(0, 3).join("\n")}
                   </p>
-                  <p className="mt-0.5 text-xs text-zinc-400">{fmtTime(n.created_at)}</p>
+                  <p className="mt-0.5 text-xs text-muted">{fmtTime(n.created_at)}</p>
                 </Link>
               </li>
             ))}
             {q.data && q.data.items.length === 0 && (
-              <li className="px-3 py-6 text-sm text-zinc-500">Chưa có thông báo.</li>
+              <li className="px-4 py-6 text-sm text-muted">Chưa có thông báo.</li>
             )}
-            {q.isError && <li className="px-3 py-6 text-sm text-red-700">Không tải được thông báo.</li>}
+            {q.isError && <li className="px-4 py-6 text-sm">Không tải được thông báo.</li>}
           </ul>
         </div>
       )}
