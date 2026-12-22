@@ -94,6 +94,14 @@ class Video(SQLModel, table=True):
     published: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
     error: Optional[str] = None
     failed_job_id: Optional[int] = Field(default=None, foreign_key="jobs.id")
+    # Added after the first release: filled in on old databases by db.add_missing_columns
+    format: Optional[str] = "tiktok"             # see services/formats.py
+    target_sec: Optional[int] = None             # wanted length; None = the format's default
+    targets: Optional[list[str]] = Field(default=None, sa_column=Column(JSON))  # platforms to publish to
+    auto_publish: Optional[bool] = False         # publish without waiting for a person
+    autopilot_id: Optional[int] = Field(default=None, index=True)
+    episode: Optional[int] = None
+    slot_key: Optional[str] = Field(default=None, index=True)  # "<plan>:<time>", one video per slot
     created_at: datetime = Field(default_factory=utcnow, sa_column=_ts(index=True, nullable=False))
     updated_at: datetime = Field(default_factory=utcnow, sa_column=_ts(nullable=False))
 
@@ -132,3 +140,35 @@ class Setting(SQLModel, table=True):
 
     key: str = Field(primary_key=True)
     value: Any = Field(default=None, sa_column=Column(JSON))
+
+
+# ---------- Phase 3: publishing and daily automation ----------
+
+class Account(SQLModel, table=True):
+    """A connected channel. One per platform; `credentials` holds OAuth tokens and is never sent to the browser."""
+    __tablename__ = "platform_accounts"
+
+    platform: str = Field(primary_key=True)      # youtube | tiktok | facebook
+    name: str = ""
+    credentials: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    connected_at: datetime = Field(default_factory=utcnow, sa_column=_ts(nullable=False))
+
+
+class Autopilot(SQLModel, table=True):
+    """A daily plan: make `per_day` videos and publish them between two hours."""
+    __tablename__ = "autopilots"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str
+    enabled: bool = False
+    format: str = "tiktok"
+    target_sec: Optional[int] = None
+    mode: str = "trend"                          # trend | theme | series
+    theme: str = ""                              # topic, or the premise and characters of a series
+    per_day: int = 1
+    start_time: str = "09:00"
+    end_time: str = "21:00"
+    targets: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    auto_publish: bool = False
+    note: Optional[str] = None                   # why it is waiting, shown on the page
+    created_at: datetime = Field(default_factory=utcnow, sa_column=_ts(nullable=False))
