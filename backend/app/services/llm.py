@@ -30,8 +30,11 @@ def _complete(text: str, cfg: ModelCfg) -> str:
 
     model, key, base = cfg
     try:
-        resp = litellm.completion(model=model, api_key=key, api_base=base, temperature=0.8,
-                                  messages=[{"role": "user", "content": text}], timeout=120)
+        # No temperature/top_p: current Claude models answer 400 when they are sent.
+        # Claude thinks before answering, so leave room for that plus the JSON itself.
+        extra = {"max_tokens": 16000} if model.startswith("anthropic/") else {}
+        resp = litellm.completion(model=model, api_key=key, api_base=base, timeout=240,
+                                  messages=[{"role": "user", "content": text}], **extra)
     except Exception as e:  # make provider errors readable in the UI / Telegram
         msg = str(e).replace(key, "<key>") if key else str(e)
         raise LLMError(f"Gọi AI ({model}) lỗi: {type(e).__name__}: {msg[:300]}") from None
