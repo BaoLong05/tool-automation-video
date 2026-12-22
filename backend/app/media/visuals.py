@@ -85,12 +85,12 @@ def comfyui_free_memory(url: str) -> None:
 
 
 # ---------------- OpenAI Images ----------------
-def openai_image(prompt: str, out: Path, api_key: str, model: str) -> Path:
+def openai_image(prompt: str, out: Path, api_key: str, model: str, wide: bool = False) -> Path:
     if not api_key:
         raise VisualError("Chưa nhập OpenAI API key cho hình (Cài đặt → Hình minh họa)")
     r = requests.post("https://api.openai.com/v1/images/generations", timeout=300,
                       headers={"Authorization": f"Bearer {api_key}"},
-                      json={"model": model, "prompt": prompt, "size": "1024x1536", "n": 1})
+                      json={"model": model, "prompt": prompt, "size": "1536x1024" if wide else "1024x1536", "n": 1})
     if r.status_code != 200:
         raise VisualError(f"OpenAI Images lỗi {r.status_code}: {r.text[:300]}")
     d = r.json()["data"][0]
@@ -130,8 +130,8 @@ def replicate_run(model: str, inputs: dict, token: str, timeout: float = 900) ->
     return [u for u in urls if isinstance(u, str) and u.startswith("http")]
 
 
-def replicate_image(prompt: str, out: Path, token: str, model: str) -> Path:
-    urls = replicate_run(model, {"prompt": prompt, "aspect_ratio": "9:16"}, token)
+def replicate_image(prompt: str, out: Path, token: str, model: str, wide: bool = False) -> Path:
+    urls = replicate_run(model, {"prompt": prompt, "aspect_ratio": "16:9" if wide else "9:16"}, token)
     if not urls:
         raise VisualError("Replicate không trả về ảnh")
     return _download(urls[0], out)
@@ -145,13 +145,18 @@ def replicate_clip(prompt: str, out: Path, token: str, model: str, extra: dict) 
 
 
 # ---------------- dispatch ----------------
-def make_scene_visual(scene: dict, idx: int, workdir: Path, conf: dict, use_clip: bool) -> dict:
+def make_scene_visual(scene: dict, idx: int, workdir: Path, conf: dict, use_clip: bool,
+                      wide: bool = False) -> dict:
     """Return {"kind": "builtin"|"image"|"clip", "path": str|None, "warning": str|None}."""
-    prompt = full_prompt(scene.get("visual_prompt", ""), conf["image.style"])
+    style = conf["image.style"]
+    if wide:
+        style = style.replace("vertical composition", "wide horizontal composition")
+    prompt = full_prompt(scene.get("visual_prompt", ""), style)
     if use_clip:
         try:
             p = replicate_clip(prompt, workdir / f"clip_{idx}.mp4", conf["_replicate_clip_key"],
-                               conf["clip.replicate_model"], conf["_clip_extra"])
+                               conf["clip.replicate_model"],
+                               {**conf["_clip_extra"], **({"aspect_ratio": "16:9"} if wide else {})})
             return {"kind": "clip", "path": str(p), "warning": None}
         except VisualError as e:
             log.warning("Clip cảnh %s lỗi, dùng ảnh thay: %s", idx, e)
@@ -166,11 +171,11 @@ def make_scene_visual(scene: dict, idx: int, workdir: Path, conf: dict, use_clip
     out = workdir / f"img_{idx}.png"
     if provider == "comfyui":
         p = comfyui(prompt, out, conf["image.comfyui_url"], conf["image.comfyui_checkpoint"],
-                    conf["image.comfyui_workflow"])
+                    conf["image.comfyui_workflow"], *((1024, 576) if wide else (576, 1024)))
     elif provider == "openai":
-        p = openai_image(prompt, out, conf.get("_openai_image_key") or "", conf["image.openai_model"])
+        p = openai_image(prompt, out, conf.get("_openai_image_key") or "", conf["image.openai_model"], wide)
     elif provider == "replicate":
-        p = replicate_image(prompt, out, conf["image.replicate_api_key"], conf["image.replicate_model"])
+        p = replicate_image(prompt, out, conf["image.replicate_api_key"], conf["image.replicate_model"], wide)
     else:
         raise VisualError(f"Nhà cung cấp hình không hợp lệ: {provider}")
     return {"kind": "image", "path": str(p), "warning": warn}
