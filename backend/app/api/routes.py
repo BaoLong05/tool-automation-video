@@ -15,6 +15,8 @@ from ..models import Job, Notification, TrendSnapshot, Video, VideoRevision, utc
 from ..services.actions import ActionError, apply_action
 from ..services.notify import notify
 from ..services import settings as cfg
+from ..services.diagnostics import test_group
+from ..services.channels import default_channel
 from ..services.scripts import Script, format_script
 from ..services.trends import history, latest_trends
 
@@ -181,6 +183,52 @@ def mark_read(req: ReadRequest, session: Session = Depends(get_session)):
     return {"ok": True, "marked": n}
 
 
+class NewVideoRequest(BaseModel):
+    title: str = Field(min_length=2, max_length=200)
+    idea: Optional[str] = None
+    write_now: bool = True
+
+
+@router.post("/videos", status_code=201)
+def create_video(req: NewVideoRequest, session: Session = Depends(get_session)):
+    """A video from your own idea, without a trend."""
+    ch = default_channel(session)
+    v = Video(channel_id=ch.id, trend_source="manual", trend_item_id=f"manual:{utcnow().timestamp()}",
+              trend_title=req.title.strip(), idea=(req.idea or "").strip() or None)
+    session.add(v)
+    session.commit()
+    session.refresh(v)
+    if req.write_now:
+        apply_action(session, v.id, "make", source="web")
+        session.refresh(v)
+    return v
+
+
+class MetaRequest(BaseModel):
+    title: Optional[str] = None
+    caption: Optional[str] = None
+    hashtags: Optional[list[str]] = None
+
+
+@router.patch("/videos/{video_id}")
+def edit_meta(video_id: int, req: MetaRequest, session: Session = Depends(get_session)):
+    """Change title / caption / hashtags without rebuilding the video."""
+    video = session.get(Video, video_id)
+    if not video:
+        raise HTTPException(404, "Không tìm thấy video")
+    if req.title is not None:
+        video.title = req.title.strip()
+    if req.caption is not None:
+        video.caption = req.caption.strip()
+    if req.hashtags is not None:
+        video.hashtags = [t if t.startswith("#") else f"#{t}" for t in (h.strip() for h in req.hashtags) if t]
+    video.updated_at = utcnow()
+    session.add(video)
+    session.commit()
+    session.refresh(video)
+    return video
+
+
 # ---------- Settings ----------
 @router.get("/settings")
 def get_settings(session: Session = Depends(get_session)):
@@ -194,3 +242,11 @@ def put_settings(values: dict, session: Session = Depends(get_session)):
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"ok": True, "changed": changed, **cfg.public_view(session)}
+
+
+@router.post("/settings/test/{group}")
+def test_settings(group: str, session: Session = Depends(get_session)):
+    try:
+        return {"ok": True, "message": test_group(session, group)}
+    except Exception as e:  # shown to the person as is
+        return {"ok": False, "message": str(e)[:400]}
