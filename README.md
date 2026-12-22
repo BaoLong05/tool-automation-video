@@ -120,9 +120,18 @@ Vào **Cài đặt AI & key** (http://localhost:3000/settings). Chọn nhà cung
 - **Nhạc nền:** bỏ file mp3/wav vào `data/music/` (nhạc bạn có quyền dùng), mỗi video chọn ngẫu nhiên một bài; không có thì dùng nhạc nhẹ tự tạo.
 - Video lưu ở `data/videos/{id}/r{bản}/final.mp4`, xem trên trang **Video** / **Hàng chờ duyệt**, hoặc nhận qua Telegram.
 
+### Tiết kiệm tiền AI
+
+- Thu thập trend (YouTube, Google Trends) không dùng AI. Nguồn TikTok có dùng AI để đọc trang.
+- **Chọn chủ đề** dùng model rẻ (mặc định `claude-haiku-5-5` với Claude), tối đa 12 giờ một lần, mỗi trend chỉ gửi một lần. Chỉnh ở Cài đặt → AI viết content; đặt 0 để tắt tự động.
+- **Viết / sửa kịch bản** dùng `claude-sonnet-5-6`, chỉ chạy khi bạn yêu cầu.
+
 ### Các trang
 
-- **Topic & kịch bản:** nhập ý tưởng của bạn hoặc lấy gợi ý từ trend; sửa từng cảnh (lời đọc, chữ trên màn hình, biểu cảm linh vật, mô tả hình); nhờ AI sửa bằng lời; bấm **Dựng video**.
+- **Bảng sản xuất** (`/board`): kéo thẻ sang cột kế tiếp để chạy bước đó (viết kịch bản, dựng, duyệt), kéo vào ô dưới cùng để bỏ (có nút Lấy lại). Mỗi thẻ cũng có nút bấm nếu không muốn kéo.
+- **Sáng / tối / theo máy** và 6 bộ màu: chọn ở cuối thanh bên, trình duyệt tự nhớ.
+
+- **Chủ đề & kịch bản:** nhập ý tưởng của bạn hoặc lấy gợi ý từ trend; kéo thả đổi thứ tự cảnh, thêm/xóa cảnh; sửa từng cảnh (lời đọc, chữ trên màn hình, biểu cảm linh vật, mô tả hình); nhờ AI sửa bằng lời; bấm **Dựng video**.
 - **Video:** tiến độ từng video, dựng lại, tải về.
 - **Hàng chờ duyệt:** xem video, sửa tiêu đề/caption/hashtag, **Duyệt / Dựng lại / Bỏ**, hoặc yêu cầu AI sửa nội dung.
 - **🔔 Thông báo** ở thanh bên.
