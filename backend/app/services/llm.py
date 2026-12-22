@@ -9,8 +9,6 @@ from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
 
-from ..config import LLM_API_TOKEN, LLM_PROVIDER
-
 log = logging.getLogger("llm")
 PROMPTS = Path(__file__).resolve().parents[1] / "prompts"
 M = TypeVar("M", bound=BaseModel)
@@ -24,11 +22,19 @@ def prompt(name: str, **values) -> str:
     return (PROMPTS / f"{name}.md").read_text(encoding="utf-8").format(**values)
 
 
-def _complete(text: str, model: str) -> str:
+ModelCfg = tuple  # (litellm model string, api key or None, api base or None)
+
+
+def _complete(text: str, cfg: ModelCfg) -> str:
     import litellm  # imported lazily: slow to import, and tests replace this function
 
-    resp = litellm.completion(model=model, api_key=LLM_API_TOKEN or None, temperature=0.8,
-                              messages=[{"role": "user", "content": text}])
+    model, key, base = cfg
+    try:
+        resp = litellm.completion(model=model, api_key=key, api_base=base, temperature=0.8,
+                                  messages=[{"role": "user", "content": text}], timeout=120)
+    except Exception as e:  # make provider errors readable in the UI / Telegram
+        msg = str(e).replace(key, "<key>") if key else str(e)
+        raise LLMError(f"Gọi AI ({model}) lỗi: {type(e).__name__}: {msg[:300]}") from None
     return resp.choices[0].message.content or ""
 
 
@@ -44,13 +50,12 @@ def extract_json(text: str) -> dict:
     return json.loads(text[start:end + 1])
 
 
-def ask_json(text: str, model_cls: type[M], model: str | None = None, attempts: int = 3) -> M:
-    model = model or LLM_PROVIDER
+def ask_json(text: str, model_cls: type[M], cfg: ModelCfg, attempts: int = 3) -> M:
     last = ""
     for i in range(attempts):
         raw = _complete(text if i == 0 else
                         f"{text}\n\nLần trước bạn trả về JSON sai ({last}). Chỉ trả về JSON hợp lệ đúng schema.",
-                        model)
+                        cfg)
         try:
             return model_cls.model_validate(extract_json(raw))
         except (ValueError, ValidationError) as e:

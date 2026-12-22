@@ -14,6 +14,7 @@ from ..db import get_session
 from ..models import Job, Notification, TrendSnapshot, Video, VideoRevision, utcnow
 from ..services.actions import ActionError, apply_action
 from ..services.notify import notify
+from ..services import settings as cfg
 from ..services.scripts import Script, format_script
 from ..services.trends import history, latest_trends
 
@@ -178,3 +179,18 @@ def mark_read(req: ReadRequest, session: Session = Depends(get_session)):
         n += 1
     session.commit()
     return {"ok": True, "marked": n}
+
+
+# ---------- Settings ----------
+@router.get("/settings")
+def get_settings(session: Session = Depends(get_session)):
+    return cfg.public_view(session)
+
+
+@router.put("/settings")
+def put_settings(values: dict, session: Session = Depends(get_session)):
+    try:
+        changed = cfg.update(session, values)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "changed": changed, **cfg.public_view(session)}

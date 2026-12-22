@@ -7,11 +7,14 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 from sqlmodel import Session, select
 
-from ..config import SCRIPT_LLM_PROVIDER
 from ..models import Channel, TrendSnapshot, Video, VideoRevision, utcnow
 from . import llm
+from . import settings as cfg
 from .channels import default_channel
 from .notify import notify
+
+
+MOODS = ["happy", "relaxed", "shocked", "bored", "worried", "wired", "proud", "shrug"]
 
 
 class Scene(BaseModel):
@@ -20,6 +23,12 @@ class Scene(BaseModel):
     visual_prompt: str = Field(min_length=1)
     visual_kind: Literal["image", "video"] = "image"
     on_screen_text: Optional[str] = None
+    mood: str = "happy"   # mascot expression for the built-in visuals
+
+    @field_validator("mood")
+    @classmethod
+    def _mood(cls, v: str) -> str:
+        return v if v in MOODS else "happy"
 
 
 class Script(BaseModel):
@@ -92,7 +101,7 @@ def generate(session: Session, video: Video, instruction: str | None) -> Script:
             idea += f"\nYêu cầu thêm của người duyệt: {instruction}"
         text = llm.prompt("write_script", niche=channel.niche, trend_title=video.trend_title,
                           trend_context=trend_context(session, video), idea=idea)
-    return llm.ask_json(text, Script, model=SCRIPT_LLM_PROVIDER)
+    return llm.ask_json(text, Script, cfg.content_model(session))
 
 
 def format_script(video: Video, script: Script, revision: int) -> str:

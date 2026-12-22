@@ -1,0 +1,231 @@
+"""User-editable settings (AI providers, API keys, Telegram), stored in the `settings` table.
+
+The web Settings page reads and writes these, so nobody has to edit code or .env.
+Lookup order for each key: database value -> environment variable (from .env) -> default.
+Secrets are never sent back to the browser in full, only masked ("••••abcd").
+"""
+from __future__ import annotations
+
+import os
+from typing import Any
+
+from sqlmodel import Session
+
+from ..models import Setting
+
+PREFIX = "cfg:"
+
+# Each field: key, group, label, type (text|secret|select|number|bool|textarea), default, options, env, help
+FIELDS: list[dict[str, Any]] = [
+    # ---- content (scripts) ----
+    {"key": "content.provider", "group": "content", "label": "Nhà cung cấp AI viết content", "type": "select",
+     "default": "gemini", "env": "LLM_PROVIDER:provider",
+     "options": [["gemini", "Google Gemini (có gói miễn phí)"], ["openai", "OpenAI"],
+                 ["anthropic", "Anthropic Claude"], ["groq", "Groq (có gói miễn phí)"],
+                 ["openrouter", "OpenRouter"], ["ollama", "Ollama - chạy trên máy (miễn phí)"]]},
+    {"key": "content.model", "group": "content", "label": "Tên model", "type": "text", "default": "",
+     "env": "LLM_PROVIDER:model",
+     "help": "Để trống = dùng model gợi ý. Ví dụ: gemini-2.5-flash, gpt-4o-mini, claude-haiku-4-5, "
+             "llama-3.3-70b-versatile, qwen2.5:7b (Ollama)."},
+    {"key": "content.api_key", "group": "content", "label": "API key", "type": "secret", "default": "",
+     "env": "LLM_API_TOKEN", "help": "Không cần với Ollama."},
+    {"key": "content.base_url", "group": "content", "label": "Địa chỉ server (chỉ Ollama/tùy chỉnh)",
+     "type": "text", "default": "", "help": "Ollama mặc định: http://localhost:11434"},
+    # ---- voice ----
+    {"key": "tts.provider", "group": "voice", "label": "Giọng đọc", "type": "select", "default": "piper",
+     "options": [["piper", "Piper - chạy trên máy (miễn phí)"], ["openai", "OpenAI TTS (trả phí)"]]},
+    {"key": "tts.piper_voice", "group": "voice", "label": "Giọng Piper", "type": "select",
+     "default": "vi_VN-vais1000-medium",
+     "options": [["vi_VN-vais1000-medium", "vais1000 (nữ, chất lượng vừa)"],
+                 ["vi_VN-25hours_single-low", "25hours (nhẹ)"], ["vi_VN-vivos-x_low", "vivos (rất nhẹ)"]]},
+    {"key": "tts.speed", "group": "voice", "label": "Tốc độ đọc", "type": "number", "default": 1.0,
+     "help": "1.0 = bình thường, 1.15 = nhanh hơn, 0.9 = chậm hơn."},
+    {"key": "tts.openai_api_key", "group": "voice", "label": "OpenAI API key", "type": "secret", "default": "",
+     "help": "Để trống = dùng key OpenAI ở phần viết content (nếu có)."},
+    {"key": "tts.openai_model", "group": "voice", "label": "Model OpenAI TTS", "type": "text",
+     "default": "gpt-4o-mini-tts"},
+    {"key": "tts.openai_voice", "group": "voice", "label": "Giọng OpenAI", "type": "text", "default": "nova",
+     "help": "Ví dụ: alloy, nova, shimmer, echo, onyx."},
+    # ---- images ----
+    {"key": "image.provider", "group": "image", "label": "Hình minh họa", "type": "select", "default": "builtin",
+     "options": [["builtin", "Linh vật hoạt hình vẽ sẵn (miễn phí, không cần GPU)"],
+                 ["comfyui", "ComfyUI - AI trên máy (miễn phí, cần cài ComfyUI)"],
+                 ["openai", "OpenAI Images (trả phí)"], ["replicate", "Replicate (trả phí, nhiều model)"]]},
+    {"key": "image.style", "group": "image", "label": "Phong cách ảnh (thêm vào mọi prompt)", "type": "textarea",
+     "default": "flat 2D cartoon illustration, simple shapes, bold outlines, bright pastel colors, "
+                "clean background, no text, vertical composition"},
+    {"key": "image.comfyui_url", "group": "image", "label": "Địa chỉ ComfyUI", "type": "text",
+     "default": "http://127.0.0.1:8188"},
+    {"key": "image.comfyui_checkpoint", "group": "image", "label": "Checkpoint ComfyUI", "type": "text",
+     "default": "", "help": "Tên file model trong ComfyUI/models/checkpoints, ví dụ dreamshaper_8.safetensors"},
+    {"key": "image.comfyui_workflow", "group": "image", "label": "File workflow ComfyUI (tùy chọn)",
+     "type": "text", "default": "",
+     "help": "Đường dẫn file workflow dạng API. Dùng %PROMPT%, %NEGATIVE%, %SEED%, %WIDTH%, %HEIGHT%, "
+             "%CHECKPOINT% làm chỗ điền. Để trống = workflow có sẵn."},
+    {"key": "image.openai_api_key", "group": "image", "label": "OpenAI API key", "type": "secret", "default": "",
+     "help": "Để trống = dùng key OpenAI ở phần viết content (nếu có)."},
+    {"key": "image.openai_model", "group": "image", "label": "Model OpenAI Images", "type": "text",
+     "default": "gpt-image-1"},
+    {"key": "image.replicate_api_key", "group": "image", "label": "Replicate API token", "type": "secret",
+     "default": ""},
+    {"key": "image.replicate_model", "group": "image", "label": "Model Replicate (ảnh)", "type": "text",
+     "default": "black-forest-labs/flux-schnell"},
+    # ---- AI video clips ----
+    {"key": "clip.provider", "group": "clip", "label": "Clip video AI", "type": "select", "default": "none",
+     "options": [["none", "Tắt (chỉ dùng ảnh + chuyển động)"], ["replicate", "Replicate (trả phí)"]]},
+    {"key": "clip.max_scenes", "group": "clip", "label": "Số cảnh dùng clip AI mỗi video", "type": "number",
+     "default": 1, "help": "Cảnh mở đầu được ưu tiên. Clip AI tốn tiền theo giây."},
+    {"key": "clip.replicate_api_key", "group": "clip", "label": "Replicate API token", "type": "secret",
+     "default": "", "help": "Để trống = dùng token Replicate ở phần hình."},
+    {"key": "clip.replicate_model", "group": "clip", "label": "Model Replicate (video)", "type": "text",
+     "default": "", "help": "Ví dụ owner/model của một model text-to-video trên replicate.com."},
+    {"key": "clip.replicate_input", "group": "clip", "label": "Tham số thêm (JSON)", "type": "textarea",
+     "default": "{\"aspect_ratio\": \"9:16\"}"},
+    # ---- render ----
+    {"key": "render.music", "group": "render", "label": "Nhạc nền", "type": "select", "default": "folder",
+     "options": [["folder", "Lấy ngẫu nhiên từ thư mục data/music (nếu có), không có thì nhạc nhẹ tự tạo"],
+                 ["synth", "Nhạc nhẹ tự tạo"], ["none", "Không nhạc"]]},
+    {"key": "render.mascot_color", "group": "render", "label": "Màu linh vật", "type": "text", "default": "#ff9f45"},
+    # ---- telegram ----
+    {"key": "telegram.bot_token", "group": "telegram", "label": "Bot token", "type": "secret", "default": "",
+     "env": "TELEGRAM_BOT_TOKEN", "help": "Đổi xong cần khởi động lại bot."},
+    {"key": "telegram.chat_id", "group": "telegram", "label": "Chat ID (dãy số)", "type": "text", "default": "",
+     "env": "TELEGRAM_CHAT_ID"},
+]
+GROUPS = [
+    {"id": "content", "label": "AI viết content", "desc": "Chọn chủ đề và viết kịch bản."},
+    {"id": "voice", "label": "Giọng đọc", "desc": "Đọc lời thoại tiếng Việt."},
+    {"id": "image", "label": "Hình minh họa", "desc": "Hình cho từng cảnh."},
+    {"id": "clip", "label": "Clip video AI", "desc": "Tùy chọn: thay ảnh bằng clip AI cho vài cảnh."},
+    {"id": "render", "label": "Dựng video", "desc": "Nhạc nền, màu sắc."},
+    {"id": "telegram", "label": "Telegram", "desc": "Bot nhận thông báo và duyệt."},
+]
+BY_KEY = {f["key"]: f for f in FIELDS}
+DEFAULT_MODELS = {"gemini": "gemini-2.5-flash", "openai": "gpt-4o-mini", "anthropic": "claude-haiku-4-5",
+                  "groq": "llama-3.3-70b-versatile", "openrouter": "google/gemini-2.5-flash",
+                  "ollama": "qwen2.5:7b"}
+
+
+def _env(field: dict) -> Any:
+    spec = field.get("env")
+    if not spec:
+        return None
+    name, _, part = spec.partition(":")
+    raw = os.getenv(name, "").strip().strip('"').strip("'")
+    if not raw:
+        return None
+    if part:  # "provider/model" split, e.g. LLM_PROVIDER=openai/gpt-4o-mini
+        provider, _, model = raw.partition("/")
+        return provider if part == "provider" else (model or None)
+    return raw
+
+
+def _coerce(field: dict, value: Any) -> Any:
+    if value is None:
+        return None
+    t = field["type"]
+    if t == "number":
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"{field['label']}: phải là số")
+    if t == "bool":
+        return bool(value)
+    if t == "select":
+        allowed = [o[0] for o in field["options"]]
+        if value not in allowed:
+            raise ValueError(f"{field['label']}: chọn một trong {allowed}")
+    return str(value).strip()
+
+
+def get(session: Session, key: str) -> Any:
+    field = BY_KEY[key]
+    row = session.get(Setting, PREFIX + key)
+    if row is not None and row.value not in (None, ""):
+        return row.value
+    env = _env(field)
+    return env if env not in (None, "") else field["default"]
+
+
+def get_all(session: Session) -> dict[str, Any]:
+    return {k: get(session, k) for k in BY_KEY}
+
+
+def source_of(session: Session, key: str) -> str:
+    row = session.get(Setting, PREFIX + key)
+    if row is not None and row.value not in (None, ""):
+        return "db"
+    return "env" if _env(BY_KEY[key]) not in (None, "") else "default"
+
+
+def mask(value: Any) -> str:
+    s = str(value or "")
+    return "" if not s else ("••••" + s[-4:] if len(s) > 8 else "••••")
+
+
+def public_view(session: Session) -> dict:
+    """What the Settings page shows: every field with its current value (secrets masked)."""
+    fields = []
+    for f in FIELDS:
+        v = get(session, f["key"])
+        item = {k: f[k] for k in ("key", "group", "label", "type") if k in f}
+        item.update({"help": f.get("help"), "options": f.get("options"), "source": source_of(session, f["key"])})
+        if f["type"] == "secret":
+            item["value"], item["is_set"] = mask(v), bool(v)
+        else:
+            item["value"] = v
+        fields.append(item)
+    return {"groups": GROUPS, "fields": fields, "default_models": DEFAULT_MODELS}
+
+
+def update(session: Session, values: dict[str, Any]) -> list[str]:
+    """Save changed fields. For secrets: a masked value means 'unchanged'; null or "" clears it."""
+    changed = []
+    for key, value in values.items():
+        field = BY_KEY.get(key)
+        if field is None:
+            raise ValueError(f"Không có cài đặt {key}")
+        if field["type"] == "secret" and isinstance(value, str) and value.startswith("••••"):
+            continue
+        row = session.get(Setting, PREFIX + key)
+        if value in (None, ""):
+            if row is not None:
+                session.delete(row)
+                changed.append(key)
+            continue
+        value = _coerce(field, value)
+        if row is None:
+            session.add(Setting(key=PREFIX + key, value=value))
+        else:
+            row.value = value
+            session.add(row)
+        changed.append(key)
+    session.commit()
+    return changed
+
+
+def content_model(session: Session) -> tuple[str, str | None, str | None]:
+    """LiteLLM model string, api key, api base for writing content."""
+    provider = get(session, "content.provider")
+    model = None
+    if source_of(session, "content.model") == "db":
+        model = get(session, "content.model")
+    elif _env(BY_KEY["content.provider"]) == provider:  # .env model only belongs to the .env provider
+        model = _env(BY_KEY["content.model"])
+    model = model or DEFAULT_MODELS.get(provider, "")
+    key = get(session, "content.api_key") or None
+    base = get(session, "content.base_url") or None
+    if provider == "ollama":
+        base = base or "http://localhost:11434"
+        key = None
+    return f"{provider}/{model}", key, base
+
+
+def openai_key(session: Session, specific: str) -> str | None:
+    """A specific OpenAI key, or the content key when content also uses OpenAI."""
+    key = get(session, specific)
+    if key:
+        return key
+    if get(session, "content.provider") == "openai":
+        return get(session, "content.api_key") or None
+    return None
