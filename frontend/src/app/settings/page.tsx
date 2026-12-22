@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type SettingsView } from "@/lib/api";
 import SettingInput from "@/components/SettingInput";
@@ -16,8 +16,7 @@ function visible(key: string, v: (k: string) => unknown): boolean {
   const clip = v("clip.provider");
   if (key === "content.api_key") return content !== "ollama";
   if (key === "content.base_url") return content === "ollama";
-  if (key === "tts.piper_voice") return tts === "piper";
-  if (key.startsWith("tts.openai_")) return tts === "openai";
+  if (key.startsWith("tts.") && key !== "tts.provider" && key !== "tts.speed") return key.startsWith(`tts.${tts}_`);
   if (key.startsWith("image.comfyui_")) return image === "comfyui";
   if (key.startsWith("image.openai_")) return image === "openai";
   if (key.startsWith("image.replicate_")) return image === "replicate";
@@ -29,7 +28,7 @@ function visible(key: string, v: (k: string) => unknown): boolean {
 const FREE_HINT: Record<string, string> = {
   content:
     "Claude cần API key trả phí (platform.claude.com). Miễn phí: Gemini hoặc Groq (gói free), hoặc Ollama chạy trên máy.",
-  voice: "Miễn phí: Piper (tự tải giọng ~60 MB lần đầu).",
+  voice: "Miễn phí: Supertonic (chạy trên máy nào cũng được), Gemini (gói free, diễn cảm nhất), VieNeu (nên có GPU). Bấm Nghe thử để so sánh.",
   image: "Miễn phí: linh vật vẽ sẵn, hoặc ComfyUI nếu bạn đã cài.",
   clip: "Tùy chọn trả phí. Để tắt nếu dùng bản miễn phí.",
 };
@@ -89,13 +88,14 @@ function SettingsForm({ data }: { data: SettingsView }) {
                 <p className="text-sm text-muted">{g.desc}</p>
                 {FREE_HINT[g.id] && <p className="mt-1 text-[13px] font-medium text-accent-strong">{FREE_HINT[g.id]}</p>}
               </div>
-              {g.id !== "render" && (
+              {g.id === "voice" && <VoicePreview edits={edits} />}
+              {g.id !== "render" && g.id !== "voice" && (
                 <Button variant="secondary" onClick={() => test(g.id)} disabled={dirty || t === "pending"}>
                   {t === "pending" ? "Đang kiểm tra…" : "Kiểm tra"}
                 </Button>
               )}
             </div>
-            {dirty && t === undefined && g.id !== "render" && (
+            {dirty && t === undefined && g.id !== "render" && g.id !== "voice" && (
               <p className="mb-3 text-[13px] text-muted">Lưu thay đổi trước khi kiểm tra.</p>
             )}
             {t && t !== "pending" && <div className="mb-3"><Notice msg={t.message} tone={t.ok ? "ok" : "error"} /></div>}
@@ -132,6 +132,26 @@ function SettingsForm({ data }: { data: SettingsView }) {
           </span>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Reads a sample with the voice on screen, even before it is saved. */
+function VoicePreview({ edits }: { edits: Values }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const play = useMutation({
+    mutationFn: () => api.previewVoice(edits),
+    onSuccess: (blob) => setUrl(URL.createObjectURL(blob)),
+    onError: () => setUrl(null),
+  });
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+  return (
+    <div className="flex max-w-full flex-col items-start gap-2 sm:items-end">
+      <Button variant="secondary" icon="play" onClick={() => play.mutate()} disabled={play.isPending}>
+        {play.isPending ? "Đang tạo giọng…" : "Nghe thử"}
+      </Button>
+      {url && <audio src={url} controls autoPlay className="h-10 w-72 max-w-full" />}
+      {play.isError && <p role="alert" className="max-w-sm text-[13px] text-accent-strong">{(play.error as Error).message}</p>}
     </div>
   );
 }

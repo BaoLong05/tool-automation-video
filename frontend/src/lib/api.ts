@@ -39,7 +39,7 @@ export interface Job {
   finished_at: string | null;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function send(path: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
@@ -52,7 +52,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {}
     throw new Error(`${res.status}: ${detail}`);
   }
-  return res.json() as Promise<T>;
+  return res;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await send(path, init)).json() as Promise<T>;
 }
 
 export type VideoStatus =
@@ -257,6 +261,8 @@ export const api = {
     request<SettingsView & { changed: string[] }>("/api/settings", { method: "PUT", body: JSON.stringify(values) }),
   testSettings: (group: string) =>
     request<{ ok: boolean; message: string }>(`/api/settings/test/${group}`, { method: "POST" }),
+  previewVoice: async (values: Record<string, unknown>) =>
+    (await send("/api/settings/voice/preview", { method: "POST", body: JSON.stringify({ values }) })).blob(),
 };
 
 /** URL of a rendered video ("data/videos/1/r1/final.mp4" is served at /media/1/r1/final.mp4). */

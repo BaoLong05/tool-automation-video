@@ -25,6 +25,21 @@ def _get(url: str, headers: dict) -> requests.Response:
         raise RuntimeError(f"Không kết nối được: {type(e).__name__}") from None
 
 
+PREVIEW_TEXT = ("Đêm hôm đó, cả khu chợ bỗng tối om. Ai đã lấy mất chiếc bánh trung thu khổng lồ? "
+                "Mèo Cam ngáp một cái, đội mũ lên, rồi bắt đầu phá án!")
+
+
+def voice_sample(session: Session, values: dict, text: str | None = None) -> bytes:
+    """A short WAV with the voice on the Settings page, saved or not."""
+    conf = {**resolved_conf(session), **cfg.preview_values(values)}
+    for p in ("gemini", "openai"):
+        conf[f"_{p}_tts_key"] = conf.get(f"tts.{p}_api_key") or conf[f"_{p}_tts_key"]
+    with tempfile.TemporaryDirectory() as d:
+        out = Path(d) / "sample.wav"
+        tts.synthesize((text or PREVIEW_TEXT)[:300], out, conf)
+        return out.read_bytes()
+
+
 def test_group(session: Session, group: str) -> str:
     conf = resolved_conf(session)
     if group == "content":

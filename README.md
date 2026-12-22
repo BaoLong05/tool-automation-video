@@ -126,7 +126,7 @@ Vào **Cài đặt AI & key** (http://localhost:3000/settings). Chọn nhà cung
 | Phần | Miễn phí | Trả phí (cần API key) |
 |---|---|---|
 | Viết content | Gemini / Groq (gói free, cần key miễn phí), Ollama chạy trên máy | Claude (mặc định, model `claude-sonnet-5-6`), OpenAI, OpenRouter… |
-| Giọng đọc | Piper chạy trên máy (tự tải giọng ~60 MB lần đầu vào `data/models/piper`) | OpenAI TTS |
+| Giọng đọc | Supertonic 3 chạy trên máy (10 giọng, tự tải ~130 MB lần đầu), VieNeu-TTS v3 (`pip install vieneu`, nên có GPU), Gemini TTS (gói free, cần key), Piper | Gemini TTS, ElevenLabs, Azure Speech, OpenAI TTS |
 | Hình minh họa | Linh vật hoạt hình vẽ sẵn (không cần GPU), ComfyUI trên máy | OpenAI Images, Replicate |
 | Clip video AI | (tắt) | Replicate (model text-to-video tùy chọn) |
 

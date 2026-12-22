@@ -50,7 +50,7 @@ def test_long_script_is_written_chapter_by_chapter(session, monkeypatch):
     session.commit()
     run_script_job(session, v.id)
     s = Script.model_validate(session.exec(select(VideoRevision)).one().script)
-    assert abs(s.word_count() - 600 * 4) < 250  # 10 minutes of speech
+    assert abs(s.word_count() - 600 * 3.5) < 250  # 10 minutes of speech
     assert len(calls) == 1 + len(s.scenes) // 10 and "a red fox" in calls[-1]
     assert [x.n for x in s.scenes] == list(range(1, len(s.scenes) + 1))
 

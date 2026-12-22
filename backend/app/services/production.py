@@ -26,6 +26,7 @@ TELEGRAM_LIMIT = 49 * 1024 * 1024
 def resolved_conf(session: Session) -> dict:
     conf = cfg.get_all(session)
     conf["_openai_tts_key"] = cfg.openai_key(session, "tts.openai_api_key")
+    conf["_gemini_tts_key"] = cfg.provider_key(session, "tts.gemini_api_key", "gemini")
     conf["_openai_image_key"] = cfg.openai_key(session, "image.openai_api_key")
     conf["_replicate_clip_key"] = conf["clip.replicate_api_key"] or conf["image.replicate_api_key"]
     try:
