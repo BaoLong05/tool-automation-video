@@ -26,7 +26,8 @@ function visible(key: string, v: (k: string) => unknown): boolean {
 }
 
 const FREE_HINT: Record<string, string> = {
-  content: "Miễn phí: Gemini hoặc Groq (gói free, cần key miễn phí), hoặc Ollama chạy trên máy.",
+  content:
+    "Claude cần API key trả phí (platform.claude.com). Miễn phí: Gemini hoặc Groq (gói free), hoặc Ollama chạy trên máy.",
   voice: "Miễn phí: Piper (tự tải giọng ~60 MB lần đầu).",
   image: "Miễn phí: linh vật vẽ sẵn, hoặc ComfyUI nếu bạn đã cài.",
   clip: "Tùy chọn trả phí. Để tắt nếu dùng bản miễn phí.",

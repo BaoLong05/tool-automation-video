@@ -98,3 +98,55 @@ def test_api_settings_and_manual_video(session):
         assert v["status"] == "suggested" and v["trend_source"] == "manual"
         m = c.patch(f"/api/videos/{v['id']}", json={"caption": "mới", "hashtags": ["meo", "#hop"]}).json()
         assert m["hashtags"] == ["#meo", "#hop"]
+
+
+def test_claude_is_default_when_env_has_no_key(session, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai/gpt-4o-mini")  # what .env.example ships with
+    monkeypatch.setenv("LLM_API_TOKEN", "")
+    cfg.update(session, {"content.api_key": "sk-ant-test-0000"})
+    assert cfg.content_model(session) == ("anthropic/claude-sonnet-5-6", "sk-ant-test-0000", None)
+
+
+def test_claude_request_is_accepted_by_current_models(session):
+    """Send a real HTTP request to a stand-in for the Claude API that enforces its rules."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from pydantic import BaseModel
+    from backend.app.services import llm
+    seen = {}
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            seen.update(path=self.path, body=body, key=self.headers.get("x-api-key"))
+            bad = [k for k in ("temperature", "top_p", "top_k") if k in body]
+            out = ({"type": "error", "error": {"type": "invalid_request_error", "message": f"{bad} not supported"}}
+                   if bad else
+                   {"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"],
+                    "stop_reason": "end_turn", "stop_sequence": None,
+                    "usage": {"input_tokens": 5, "output_tokens": 5},
+                    "content": [{"type": "thinking", "thinking": "hmm {not json}", "signature": "x"},
+                                {"type": "text", "text": '{"ok": "xin chào"}'}]})
+            raw = json.dumps(out).encode()
+            self.send_response(400 if bad else 200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    class Ping(BaseModel):
+        ok: str
+    try:
+        for model in ("claude-sonnet-5-6", "claude-haiku-5-5"):
+            r = llm.ask_json("hi", Ping, (f"anthropic/{model}", "sk-ant-x", f"http://127.0.0.1:{srv.server_port}"),
+                             attempts=1)
+            assert r.ok == "xin chào" and seen["body"]["model"] == model
+            assert seen["path"] == "/v1/messages" and seen["body"]["max_tokens"] == 16000
+    finally:
+        srv.shutdown()
