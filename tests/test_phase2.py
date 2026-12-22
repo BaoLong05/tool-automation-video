@@ -150,3 +150,69 @@ def test_claude_request_is_accepted_by_current_models(session):
             assert seen["path"] == "/v1/messages" and seen["body"]["max_tokens"] == 16000
     finally:
         srv.shutdown()
+
+
+def _trend(s, title):
+    from datetime import datetime, timezone
+    from backend.app.models import TrendSnapshot
+    s.add(TrendSnapshot(source="google_trends", item_id=title, title=title, url="u", metric_unit="searches",
+                        views=1, scraped_at=datetime.now(timezone.utc)))
+    s.commit()
+
+
+def test_topic_suggestion_is_cheap(session, monkeypatch):
+    from datetime import timedelta
+    from backend.app.models import utcnow
+    from backend.app.services import llm
+    from backend.app.services.topics import suggest_topics
+    calls = []
+    monkeypatch.setattr(llm, "_complete", lambda text, c: calls.append((c[0], text)) or '{"picks": []}')
+    monkeypatch.setattr(worker, "AUTO_SUGGEST_AFTER_CRAWL", True)
+    cfg.update(session, {"content.provider": "anthropic", "content.api_key": "k"})
+    _trend(session, "mot")
+    suggest_topics(session, 5, include_seen=False)
+    assert calls[-1][0] == "anthropic/claude-haiku-5-5"  # cheap model, scripts stay on sonnet
+    assert suggest_topics(session, 5, include_seen=False)["candidates"] == 0 and len(calls) == 1  # no second call
+    _trend(session, "hai")
+    suggest_topics(session, 5, include_seen=False)
+    assert "|hai" in calls[-1][1] and "|mot" not in calls[-1][1]
+    assert suggest_topics(session, 5)["candidates"] == 2  # asked by hand: everything is looked at again
+    # at most once every 12 hours, and 0 turns it off
+    assert worker.suggest_due(session)
+    j = Job(type="suggest_topics", status="done")
+    session.add(j)
+    session.commit()
+    assert not worker.suggest_due(session)
+    j.created_at = utcnow() - timedelta(hours=12)
+    session.add(j)
+    session.commit()
+    assert worker.suggest_due(session)
+    cfg.update(session, {"content.suggest_every_hours": 0})
+    assert not worker.suggest_due(session)
+
+
+def test_rejected_video_stays_rejected_and_can_be_restored(session, monkeypatch):
+    from backend.app.services import llm
+    v = Video(trend_source="manual", trend_item_id="r", trend_title="t")
+    session.add(v)
+    session.commit()
+    apply_action(session, v.id, "make")
+
+    def reject_meanwhile(text, c):
+        from sqlmodel import Session
+        from backend.app.db import engine
+        with Session(engine) as other:
+            apply_action(other, v.id, "reject")
+        return json.dumps({"title": "t", "hook": "h", "scenes": [{"narration": "a", "visual_prompt": "b"}] * 3})
+    monkeypatch.setattr(llm, "_complete", reject_meanwhile)
+    worker.run_job(session.exec(select(Job.id).where(Job.type == "script")).one())
+    session.expire_all()
+    assert session.get(Video, v.id).status == "rejected"
+    apply_action(session, v.id, "restore")
+    assert session.get(Video, v.id).status == "suggested"
+
+
+def test_interrupted_job_runs_again(session):
+    session.add(Job(type="produce", status="running", payload={"video_id": 1}))
+    session.commit()
+    assert worker.requeue_interrupted() == 1 and worker.claim_next_job("gpu")
