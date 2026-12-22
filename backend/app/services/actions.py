@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from sqlmodel import Session
 
-from ..models import Job, Video, utcnow
+from ..models import Account, Job, Video, utcnow
+from . import formats
+from .scripts import REWRITE_ALL as DEFAULT_REWRITE
 
 VIDEO_STATUSES = ["suggested", "scripting", "script_ready", "producing", "rendering", "review",
                   "approved", "scheduled", "publishing", "published", "failed", "rejected"]
@@ -19,11 +21,12 @@ ALLOWED = {
     "approve": {"review"},
     "reject": set(VIDEO_STATUSES) - FINAL,
     "restore": {"rejected"},
+    "publish": {"approved"},
+    "unschedule": {"scheduled"},
 }
 # Actions whose button/reply belongs to one script revision.
 REVISION_BOUND = {"rewrite", "edit", "build", "rebuild", "approve"}
-STATUS_FOR_JOB = {"script": "scripting", "produce": "producing"}
-DEFAULT_REWRITE = "Viết lại một phiên bản khác hẳn: hài hơn, hook mạnh hơn, punchline bất ngờ hơn."
+STATUS_FOR_JOB = {"script": "scripting", "produce": "producing", "publish": "publishing"}
 
 STATUS_VI = {
     "suggested": "đang chờ chọn", "scripting": "đang viết kịch bản", "script_ready": "kịch bản chờ duyệt",
@@ -37,11 +40,35 @@ class ActionError(ValueError):
     """The action is not allowed now; the message is shown to the person as is."""
 
 
-def _enqueue(session: Session, video: Video, job_type: str, **payload) -> Job:
+def enqueue(session: Session, video: Video, job_type: str, **payload) -> Job:
     job = Job(type=job_type, payload={"video_id": video.id, **payload})
     session.add(job)
     video.status = STATUS_FOR_JOB.get(job_type, video.status)
     return job
+
+
+def targets_of(video: Video) -> list[str]:
+    return list(video.targets) if video.targets is not None else [formats.get(video.format).platform]
+
+
+def schedule_publish(session: Session, video: Video) -> str:
+    """Approved: publish at the planned time (or now) on every connected channel, else keep for manual posting."""
+    ready = [p for p in targets_of(video) if session.get(Account, p)]
+    if not ready:
+        video.status = "approved"
+        return (f"✅ Đã duyệt video #{video.id}. Chưa có kênh nào được kết nối nên bạn tải video về "
+                f"(trên web hoặc Telegram) rồi đăng tay nhé.")
+    video.targets = ready
+    names = ", ".join(formats.PLATFORMS[p] for p in ready)
+    when = video.scheduled_at
+    if when is not None and when.tzinfo is None:
+        when = when.replace(tzinfo=utcnow().tzinfo)
+    if when is None or when <= utcnow():
+        enqueue(session, video, "publish")
+        return f"🚀 Đã duyệt. Đang đăng video #{video.id} lên {names}…"
+    video.status = "scheduled"
+    from .autopilot import local
+    return f"🗓 Đã duyệt. Video #{video.id} sẽ lên {names} lúc {local(when):%H:%M ngày %d/%m}."
 
 
 def apply_action(session: Session, video_id: int, action: str, revision: int | None = None,
@@ -61,33 +88,39 @@ def apply_action(session: Session, video_id: int, action: str, revision: int | N
 
     instruction = (instruction or "").strip() or None
     if action == "make":
-        _enqueue(session, video, "script", instruction=instruction, source=source)
+        enqueue(session, video, "script", instruction=instruction, source=source)
         msg = f"✍️ Đang viết kịch bản cho video #{video.id}…"
     elif action == "rewrite":
-        _enqueue(session, video, "script", instruction=instruction or DEFAULT_REWRITE, source=source)
+        enqueue(session, video, "script", instruction=instruction or DEFAULT_REWRITE, source=source)
         msg = f"🔄 Đang viết lại kịch bản video #{video.id}…"
     elif action == "edit":
         if not instruction:
             raise ActionError("Bạn chưa ghi cần sửa gì.")
-        _enqueue(session, video, "script", instruction=instruction, source=source)
+        enqueue(session, video, "script", instruction=instruction, source=source)
         msg = (f"✍️ Đang sửa kịch bản video #{video.id} theo yêu cầu…" if video.current_revision
                else f"✍️ Đang viết kịch bản cho video #{video.id} theo lời dặn…")
     elif action in ("build", "rebuild"):
-        _enqueue(session, video, "produce", revision=video.current_revision)
+        enqueue(session, video, "produce", revision=video.current_revision)
         msg = (f"🎬 Đang dựng video #{video.id} (bản {video.current_revision})… "
                f"Xong sẽ gửi video để bạn duyệt.")
     elif action == "retry":
         failed = session.get(Job, video.failed_job_id) if video.failed_job_id else None
         if failed is None:
             raise ActionError("Không tìm thấy bước bị lỗi để chạy lại.")
-        _enqueue(session, video, failed.type, **{k: v for k, v in (failed.payload or {}).items()
+        enqueue(session, video, failed.type, **{k: v for k, v in (failed.payload or {}).items()
                                                   if k != "video_id"})
         video.error = None
         msg = f"🔁 Đang chạy lại video #{video.id}…"
     elif action == "approve":
-        video.status = "approved"
-        msg = (f"✅ Đã duyệt video #{video.id}. "
-               f"Bạn tải video về (trên web hoặc Telegram) rồi đăng tay nhé.")
+        msg = schedule_publish(session, video)
+    elif action == "publish":
+        video.scheduled_at = None
+        msg = schedule_publish(session, video)
+        if video.status == "approved":
+            raise ActionError("Chưa kết nối kênh nào cho video này. Vào trang Kênh kết nối trước.")
+    elif action == "unschedule":
+        video.status, video.scheduled_at = "approved", None
+        msg = f"⏸ Đã hủy lịch đăng video #{video.id}."
     elif action == "restore":
         has_video = video.output_path and (video.trend_source == "demo"
                                            or f"/r{video.current_revision}/" in video.output_path)

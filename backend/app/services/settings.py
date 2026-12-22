@@ -77,6 +77,8 @@ FIELDS: list[dict[str, Any]] = [
      "default": ""},
     {"key": "image.replicate_model", "group": "image", "label": "Model Replicate (ảnh)", "type": "text",
      "default": "black-forest-labs/flux-schnell"},
+    {"key": "image.max_per_video", "group": "image", "label": "Số hình AI tối đa mỗi video", "type": "number",
+     "default": 16, "help": "Video dài có thể tới cả trăm cảnh. Vượt số này thì các cảnh liền nhau dùng chung hình."},
     # ---- AI video clips ----
     {"key": "clip.provider", "group": "clip", "label": "Clip video AI", "type": "select", "default": "none",
      "options": [["none", "Tắt (chỉ dùng ảnh + chuyển động)"], ["replicate", "Replicate (trả phí)"]]},
@@ -93,18 +95,40 @@ FIELDS: list[dict[str, Any]] = [
      "options": [["folder", "Lấy ngẫu nhiên từ thư mục data/music (nếu có), không có thì nhạc nhẹ tự tạo"],
                  ["synth", "Nhạc nhẹ tự tạo"], ["none", "Không nhạc"]]},
     {"key": "render.mascot_color", "group": "render", "label": "Màu linh vật", "type": "text", "default": "#ff9f45"},
+    # ---- publishing (shown on the Channels page) ----
+    {"key": "youtube.client_id", "group": "youtube", "label": "Client ID", "type": "text", "default": ""},
+    {"key": "youtube.client_secret", "group": "youtube", "label": "Client secret", "type": "secret", "default": ""},
+    {"key": "youtube.privacy", "group": "youtube", "label": "Chế độ hiển thị khi đăng", "type": "select",
+     "default": "private", "options": [["private", "Riêng tư (để kiểm tra trước)"],
+                                       ["unlisted", "Không công khai (ai có link mới xem được)"],
+                                       ["public", "Công khai"]]},
+    {"key": "facebook.app_id", "group": "facebook", "label": "App ID", "type": "text", "default": ""},
+    {"key": "facebook.app_secret", "group": "facebook", "label": "App secret", "type": "secret", "default": ""},
+    {"key": "tiktok.client_key", "group": "tiktok", "label": "Client key", "type": "text", "default": ""},
+    {"key": "tiktok.client_secret", "group": "tiktok", "label": "Client secret", "type": "secret", "default": ""},
+    {"key": "tiktok.mode", "group": "tiktok", "label": "Cách đăng", "type": "select", "default": "inbox",
+     "options": [["inbox", "Gửi bản nháp vào app TikTok, bạn bấm Đăng"],
+                 ["direct", "Đăng thẳng (chỉ mình tôi xem, tới khi app được TikTok duyệt)"],
+                 ["public", "Đăng thẳng công khai (app đã được TikTok duyệt)"]]},
+    {"key": "publish.ai_label", "group": "youtube", "label": "Gắn nhãn nội dung AI (YouTube, TikTok)",
+     "type": "select", "default": "yes", "options": [["yes", "Có"], ["no", "Không"]],
+     "help": "Các nền tảng yêu cầu khai báo khi nội dung AI trông như thật."},
     # ---- telegram ----
     {"key": "telegram.bot_token", "group": "telegram", "label": "Bot token", "type": "secret", "default": "",
      "env": "TELEGRAM_BOT_TOKEN", "help": "Đổi xong cần khởi động lại bot."},
     {"key": "telegram.chat_id", "group": "telegram", "label": "Chat ID (dãy số)", "type": "text", "default": "",
      "env": "TELEGRAM_CHAT_ID"},
 ]
+CHANNEL_GROUPS = {"youtube", "facebook", "tiktok"}
 GROUPS = [
     {"id": "content", "label": "AI viết content", "desc": "Chọn chủ đề và viết kịch bản."},
     {"id": "voice", "label": "Giọng đọc", "desc": "Đọc lời thoại tiếng Việt."},
     {"id": "image", "label": "Hình minh họa", "desc": "Hình cho từng cảnh."},
     {"id": "clip", "label": "Clip video AI", "desc": "Tùy chọn: thay ảnh bằng clip AI cho vài cảnh."},
     {"id": "render", "label": "Dựng video", "desc": "Nhạc nền, màu sắc."},
+    {"id": "youtube", "label": "YouTube", "desc": ""},
+    {"id": "facebook", "label": "Facebook Page", "desc": ""},
+    {"id": "tiktok", "label": "TikTok", "desc": ""},
     {"id": "telegram", "label": "Telegram", "desc": "Bot nhận thông báo và duyệt."},
 ]
 BY_KEY = {f["key"]: f for f in FIELDS}
