@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 # Must be set before backend.app.config is imported.
-os.environ["DATABASE_URL"] = "sqlite:///" + str(Path(__file__).parent / ".test.db")
+os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL") or "sqlite:///" + str(Path(__file__).parent / ".test.db")
 os.environ["TELEGRAM_BOT_TOKEN"] = "123:test"
 os.environ["TELEGRAM_CHAT_ID"] = "1111"
 os.environ["AUTO_SUGGEST_AFTER_CRAWL"] = "0"
