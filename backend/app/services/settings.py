@@ -19,13 +19,14 @@ PREFIX = "cfg:"
 FIELDS: list[dict[str, Any]] = [
     # ---- content (scripts) ----
     {"key": "content.provider", "group": "content", "label": "Nhà cung cấp AI viết content", "type": "select",
-     "default": "gemini", "env": "LLM_PROVIDER:provider",
-     "options": [["gemini", "Google Gemini (có gói miễn phí)"], ["openai", "OpenAI"],
-                 ["anthropic", "Anthropic Claude"], ["groq", "Groq (có gói miễn phí)"],
+     "default": "anthropic", "env": "LLM_PROVIDER:provider",
+     "options": [["anthropic", "Claude (Anthropic, trả phí)"],
+                 ["gemini", "Google Gemini (có gói miễn phí)"], ["openai", "OpenAI"], ["groq", "Groq (có gói miễn phí)"],
                  ["openrouter", "OpenRouter"], ["ollama", "Ollama - chạy trên máy (miễn phí)"]]},
     {"key": "content.model", "group": "content", "label": "Tên model", "type": "text", "default": "",
      "env": "LLM_PROVIDER:model",
-     "help": "Để trống = dùng model gợi ý. Ví dụ: gemini-2.5-flash, gpt-4o-mini, claude-haiku-4-5, "
+     "help": "Để trống = dùng model gợi ý. Ví dụ: claude-sonnet-5-6 (viết hay), claude-haiku-5-5 (rẻ), "
+             "gemini-2.5-flash, gpt-4o-mini, "
              "llama-3.3-70b-versatile, qwen2.5:7b (Ollama)."},
     {"key": "content.api_key", "group": "content", "label": "API key", "type": "secret", "default": "",
      "env": "LLM_API_TOKEN", "help": "Không cần với Ollama."},
@@ -101,7 +102,7 @@ GROUPS = [
     {"id": "telegram", "label": "Telegram", "desc": "Bot nhận thông báo và duyệt."},
 ]
 BY_KEY = {f["key"]: f for f in FIELDS}
-DEFAULT_MODELS = {"gemini": "gemini-2.5-flash", "openai": "gpt-4o-mini", "anthropic": "claude-haiku-4-5",
+DEFAULT_MODELS = {"gemini": "gemini-2.5-flash", "openai": "gpt-4o-mini", "anthropic": "claude-sonnet-5-6",
                   "groq": "llama-3.3-70b-versatile", "openrouter": "google/gemini-2.5-flash",
                   "ollama": "qwen2.5:7b"}
 
@@ -116,6 +117,8 @@ def _env(field: dict) -> Any:
         return None
     if part:  # "provider/model" split, e.g. LLM_PROVIDER=openai/gpt-4o-mini
         provider, _, model = raw.partition("/")
+        if provider != "ollama" and not os.getenv("LLM_API_TOKEN", "").strip().strip('"').strip("'"):
+            return None  # untouched .env template (provider but no key): use the app's own default
         return provider if part == "provider" else (model or None)
     return raw
 
