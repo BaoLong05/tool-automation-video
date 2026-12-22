@@ -14,7 +14,7 @@ const MOOD_LABEL: Record<string, string> = {
   happy: "Vui", relaxed: "Thư giãn", shocked: "Sốc", bored: "Chán", worried: "Lo lắng", wired: "Phê cà phê", proud: "Tự hào", shrug: "Bó tay",
 };
 const MIN = 3;
-const MAX = 10;
+const MAX = 200;
 
 /** Scene cards: drag the handle (or focus it, press Space, then the arrow keys) to change the order. */
 export default function SceneList({ scenes, onChange, readOnly }: { scenes: Scene[]; onChange: (s: Scene[]) => void; readOnly: boolean }) {

@@ -1,4 +1,4 @@
-"""Turn scene audio + visuals into a vertical 1080x1920 MP4 with karaoke subtitles.
+"""Turn scene audio + visuals into a vertical 1080x1920 or horizontal 1920x1080 MP4 with karaoke subtitles.
 
 Pure Python (Pillow + OpenCV + numpy) and the ffmpeg binary shipped by `imageio-ffmpeg`,
 so it runs on Windows without a browser or a system ffmpeg.
@@ -21,12 +21,37 @@ from PIL import Image, ImageDraw, ImageFont
 from .tts import read_wav, write_wav
 
 log = logging.getLogger("renderer")
-W, H, FPS = 1080, 1920, 30
+FPS = 30
 FONT_DIR = Path(__file__).parent / "fonts"
 INK = (43, 45, 66)
 PALETTES = [("#a8e6cf", "#dcedc1"), ("#cdb4db", "#ffc8dd"), ("#bde0fe", "#a2d2ff"), ("#ffe5b4", "#ffd6a5"),
             ("#caffbf", "#9bf6ff"), ("#1d3557", "#457b9d"), ("#ffd6e0", "#ffefcf"), ("#d0f4de", "#a9def9")]
 NIGHT = {"#1d3557"}
+
+
+@dataclass(frozen=True)
+class Canvas:
+    w: int = 1080
+    h: int = 1920
+
+    @property
+    def wide(self) -> bool:
+        return self.w > self.h
+
+    @property
+    def floor_y(self) -> int:
+        return 800 if self.wide else 1380
+
+    @property
+    def subtitle_y(self) -> int:
+        return 850 if self.wide else 1480
+
+    @property
+    def banner_y(self) -> int:
+        return 20 if self.wide else 110
+
+
+VERTICAL = Canvas()
 
 
 @dataclass
@@ -45,6 +70,7 @@ class RenderOptions:
     music: str = "synth"             # none | synth | file
     music_file: Path | None = None
     seed: int = 0
+    canvas: Canvas = VERTICAL
     crf: int = 22
     preset: str = "veryfast"
     extra: dict = field(default_factory=dict)
@@ -73,11 +99,11 @@ def nfc(s: str) -> str:
 
 
 # ---------------- drawing (at 2x, then downscaled for smooth edges) ----------------
-def gradient(top: str, bottom: str) -> np.ndarray:
+def gradient(top: str, bottom: str, c: Canvas) -> np.ndarray:
     t, b = np.array(hex2rgb(top), np.float32), np.array(hex2rgb(bottom), np.float32)
-    ramp = np.linspace(0, 1, H, dtype=np.float32)[:, None]
+    ramp = np.linspace(0, 1, c.h, dtype=np.float32)[:, None]
     col = (t * (1 - ramp) + b * ramp).astype(np.uint8)
-    return np.repeat(col[:, None, :], W, axis=1)  # H x W x 3 RGB
+    return np.repeat(col[:, None, :], c.w, axis=1)  # H x W x 3 RGB
 
 
 def draw_mascot(img: Image.Image, cx: float, cy: float, r: float, mood: str, body: str) -> None:
@@ -169,11 +195,11 @@ def wrap(draw: ImageDraw.ImageDraw, text: str, fnt, max_w: int) -> list[str]:
     return lines
 
 
-def builtin_scene(idx: int, text: str, mood: str, mascot_color: str, seed: int) -> np.ndarray:
+def builtin_scene(idx: int, text: str, mood: str, mascot_color: str, seed: int, c: Canvas = VERTICAL) -> np.ndarray:
     """Mascot + a big sign with the on-screen text. Returns BGR."""
     top, bottom = PALETTES[(idx + seed) % len(PALETTES)]
-    base = Image.fromarray(gradient(top, bottom)).convert("RGBA")
-    S = 2
+    base = Image.fromarray(gradient(top, bottom, c)).convert("RGBA")
+    S, W, H = 2, c.w, c.h
     layer = Image.new("RGBA", (W * S, H * S), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     rnd = random.Random(idx * 7 + seed)
@@ -183,7 +209,7 @@ def builtin_scene(idx: int, text: str, mood: str, mascot_color: str, seed: int) 
             d.regular_polygon((x, y, rr * 0.35), 5, fill=(255, 243, 176, 220))
         else:
             d.ellipse([x - rr, y - rr, x + rr, y + rr], fill=(255, 255, 255, 50))
-    d.rectangle([0, 1380 * S, W * S, H * S], fill=(0, 0, 0, 20))
+    d.rectangle([0, c.floor_y * S, W * S, H * S], fill=(0, 0, 0, 20))
     # sign card
     text = nfc(text).strip()
     if text:
@@ -194,7 +220,7 @@ def builtin_scene(idx: int, text: str, mood: str, mascot_color: str, seed: int) 
             lines = wrap(d, text, fnt, 760 * S)
         lh = int(fnt.size * 1.18)
         box_h = lh * len(lines) + 90 * S
-        y0 = 430 * S
+        y0 = (400 * S - box_h // 2) if c.wide else 430 * S
         rot = (rnd.random() - 0.5) * 4
         card = Image.new("RGBA", (900 * S, box_h + 40 * S), (0, 0, 0, 0))
         cd = ImageDraw.Draw(card)
@@ -203,17 +229,23 @@ def builtin_scene(idx: int, text: str, mood: str, mascot_color: str, seed: int) 
         for i, ln in enumerate(lines):
             cd.text((438 * S, 45 * S + i * lh + lh // 2), ln, font=fnt, fill=INK, anchor="mm")
         card = card.rotate(rot, resample=Image.BICUBIC, expand=True)
-        layer.alpha_composite(card, ((W * S - card.width) // 2, y0))
+        sign_x = (W * S - card.width) // 2 if not c.wide else (90 * S if idx % 2 == 0 else W * S - card.width - 90 * S)
+        layer.alpha_composite(card, (sign_x, max(0, y0)))
         mascot_y = min(1170 * S, y0 + box_h + 330 * S)
     else:
         mascot_y = 1000 * S
-    draw_mascot(layer, W * S / 2, mascot_y, 240 * S, mood, mascot_color)
+    mascot_x = W * S / 2
+    if c.wide:  # sign on one side, mascot on the other, swapping every scene
+        mascot_y = 570 * S
+        if text:
+            mascot_x = (W - 470) * S if idx % 2 == 0 else 470 * S
+    draw_mascot(layer, mascot_x, mascot_y, 240 * S, mood, mascot_color)
     layer = layer.resize((W, H), Image.LANCZOS)
     base.alpha_composite(layer)
     return cv2.cvtColor(np.array(base.convert("RGB")), cv2.COLOR_RGB2BGR)
 
 
-def cover(img: np.ndarray, w: int = W, h: int = H) -> np.ndarray:
+def cover(img: np.ndarray, w: int, h: int) -> np.ndarray:
     ih, iw = img.shape[:2]
     s = max(w / iw, h / ih)
     nw, nh = int(round(iw * s)), int(round(ih * s))
@@ -224,18 +256,19 @@ def cover(img: np.ndarray, w: int = W, h: int = H) -> np.ndarray:
 
 def bottom_shade(frame: np.ndarray) -> None:
     """Darken the bottom third in place so subtitles stay readable over photos."""
+    H = frame.shape[0]
     y0 = int(H * 0.62)
     ramp = np.linspace(1.0, 0.45, H - y0, dtype=np.float32)[:, None, None]
     frame[y0:] = (frame[y0:].astype(np.float32) * ramp).astype(np.uint8)
 
 
-def rgba_text_card(text: str, size: int = 92, max_w: int = W - 160) -> np.ndarray:
+def rgba_text_card(text: str, W: int = 1080, size: int = 92) -> np.ndarray:
     """Top banner for image/clip scenes. Premultiplied BGRA."""
     text = nfc(text).strip()
     img = Image.new("RGBA", (W, 300), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     fnt = font(size, "Black")
-    while d.textlength(text, font=fnt) > max_w and fnt.size > 48:
+    while d.textlength(text, font=fnt) > W - 160 and fnt.size > 48:
         fnt = font(fnt.size - 4, "Black")
     tw = d.textlength(text, font=fnt)
     d.rounded_rectangle([(W - tw) / 2 - 46, 70, (W + tw) / 2 + 46, 70 + fnt.size + 64], 40,
@@ -260,7 +293,7 @@ def over(dst: np.ndarray, src: np.ndarray, y: int) -> None:
 
 
 # ---------------- subtitles ----------------
-def word_times(narration: str, dur: float) -> tuple[list[str], list[tuple[float, float]], list[list[int]]]:
+def word_times(narration: str, dur: float, per_line: int = 4) -> tuple[list[str], list[tuple[float, float]], list[list[int]]]:
     words = nfc(narration).split()
     if not words:
         return [], [], []
@@ -273,13 +306,13 @@ def word_times(narration: str, dur: float) -> tuple[list[str], list[tuple[float,
     groups, cur = [], []
     for i, w in enumerate(words):
         cur.append(i)
-        if len(cur) == 4 or w[-1] in ".?!…:,;" or i == len(words) - 1:
+        if len(cur) == per_line or w[-1] in ".?!…:,;" or i == len(words) - 1:
             groups.append(cur)
             cur = []
     return words, times, groups
 
 
-def subtitle_card(words: list[str], idxs: list[int], hi: int) -> np.ndarray:
+def subtitle_card(words: list[str], idxs: list[int], hi: int, W: int = 1080) -> np.ndarray:
     img = Image.new("RGBA", (W, 260), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     line = " ".join(words[i] for i in idxs)
@@ -323,17 +356,19 @@ def build_audio(scenes: list[SceneInput], out: Path, music: str) -> tuple[list[f
         mix[t0:t0 + n] += 0.2 * np.sin(2 * np.pi * (600 + 900 * tt / 0.08) * tt) * np.exp(-tt * 40)
         t0 += len(p)
     if music == "synth":
-        tt = np.arange(len(mix)) / sr
         notes = np.array([261.63, 329.63, 392.0, 523.25, 392.0, 329.63])
+        tt = np.arange(int(sr * 0.25 * len(notes))) / sr  # one bar, repeated: cheap even for 20 minutes
         freq = notes[(tt / 0.25).astype(int) % len(notes)]
         env = np.exp(-(tt % 0.25) * 9)
-        mix += 0.04 * env * (np.sin(2 * np.pi * freq * tt) + 0.4 * np.sin(4 * np.pi * freq * tt))
+        note_t = tt % 0.25
+        bar = 0.04 * env * (np.sin(2 * np.pi * freq * note_t) + 0.4 * np.sin(4 * np.pi * freq * note_t))
+        mix += np.resize(bar.astype(np.float32), len(mix))
     write_wav(out, (np.clip(mix, -1, 1) * 32767).astype(np.int16), sr)
     return durs, sum(durs)
 
 
 # ---------------- main ----------------
-def load_clip_frames(path: Path, max_frames: int = 30 * 12) -> tuple[list[np.ndarray], float]:
+def load_clip_frames(path: Path, c: Canvas, max_frames: int = 30 * 12) -> tuple[list[np.ndarray], float]:
     cap = cv2.VideoCapture(str(path))
     fps = cap.get(cv2.CAP_PROP_FPS) or 24
     frames = []
@@ -341,7 +376,7 @@ def load_clip_frames(path: Path, max_frames: int = 30 * 12) -> tuple[list[np.nda
         ok, f = cap.read()
         if not ok:
             break
-        frames.append(cover(f))
+        frames.append(cover(f, c.w, c.h))
     cap.release()
     if not frames:
         raise RuntimeError(f"Không đọc được clip {path.name}")
@@ -349,6 +384,8 @@ def load_clip_frames(path: Path, max_frames: int = 30 * 12) -> tuple[list[np.nda
 
 
 def render(scenes: list[SceneInput], out: Path, opts: RenderOptions, on_progress=None) -> float:
+    c = opts.canvas
+    W, H = c.w, c.h
     out.parent.mkdir(parents=True, exist_ok=True)
     audio_path = out.with_name("audio.wav")
     music_mode = "synth" if opts.music == "synth" else "none"
@@ -369,15 +406,15 @@ def render(scenes: list[SceneInput], out: Path, opts: RenderOptions, on_progress
             n = int(round(starts[si + 1] * FPS)) - int(round(starts[si] * FPS))
             clip_frames, clip_fps, layer, banner = None, 24.0, None, None
             if sc.kind == "clip" and sc.visual:
-                clip_frames, clip_fps = load_clip_frames(sc.visual)
+                clip_frames, clip_fps = load_clip_frames(sc.visual, c)
             elif sc.kind == "image" and sc.visual:
-                layer = cover(cv2.imread(str(sc.visual)))
+                layer = cover(cv2.imdecode(np.fromfile(str(sc.visual), np.uint8), cv2.IMREAD_COLOR), W, H)
             else:
-                layer = builtin_scene(si, sc.on_screen_text, sc.mood, opts.mascot_color, opts.seed)
+                layer = builtin_scene(si, sc.on_screen_text, sc.mood, opts.mascot_color, opts.seed, c)
             photo = sc.kind in ("image", "clip")
             if photo and sc.on_screen_text:
-                banner = rgba_text_card(sc.on_screen_text)
-            words, times, groups = word_times(sc.narration, max(durs[si] - 0.4, 0.5))
+                banner = rgba_text_card(sc.on_screen_text, W)
+            words, times, groups = word_times(sc.narration, max(durs[si] - 0.4, 0.5), 7 if c.wide else 4)
             cache: dict = {}
             last = None
             for k in range(n):
@@ -400,15 +437,15 @@ def render(scenes: list[SceneInput], out: Path, opts: RenderOptions, on_progress
                     pad = np.zeros((300, W, 4), np.uint8)
                     y0, x0 = (300 - b.shape[0]) // 2, (W - b.shape[1]) // 2
                     pad[y0:y0 + b.shape[0], x0:x0 + b.shape[1]] = b
-                    over(frame, pad, 110)
+                    over(frame, pad, c.banner_y)
                 if words:
                     ts = t - 0.1
                     hi = next((i for i, (a, e) in enumerate(times) if a <= ts < e),
                               len(words) - 1 if ts >= times[-1][1] else 0)
                     g = next((gi for gi, grp in enumerate(groups) if hi in grp), 0)
                     if (g, hi) not in cache:
-                        cache[(g, hi)] = subtitle_card(words, groups[g], hi)
-                    over(frame, cache[(g, hi)], 1480)
+                        cache[(g, hi)] = subtitle_card(words, groups[g], hi, W)
+                    over(frame, cache[(g, hi)], c.subtitle_y)
                 if prev_last is not None and k < 6:
                     frame = cv2.addWeighted(prev_last, 1 - (k + 1) / 7, frame, (k + 1) / 7, 0)
                 ff.stdin.write(frame.tobytes())
@@ -424,3 +461,16 @@ def render(scenes: list[SceneInput], out: Path, opts: RenderOptions, on_progress
         if ff.poll() is None:
             ff.kill()
     return total
+
+
+def make_preview(src: Path, out: Path, duration: float, max_mb: float = 44) -> Path:
+    """A smaller copy that fits Telegram's bot upload limit (long videos only)."""
+    kbps = max(120, int(max_mb * 8000 / max(duration, 1)) - 72)
+    cmd = [ffmpeg_exe(), "-y", "-loglevel", "error", "-i", str(src), "-vf", "scale='if(gt(iw,ih),854,-2)':'if(gt(iw,ih),-2,854)'",
+           "-r", "24", "-c:v", "libx264", "-preset", "veryfast", "-b:v", f"{min(kbps, 900)}k",
+           "-maxrate", f"{min(kbps, 900)}k", "-bufsize", f"{min(kbps, 900) * 2}k", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", "-b:a", "64k", "-ac", "1", "-movflags", "+faststart", str(out)]
+    r = subprocess.run(cmd, stderr=subprocess.PIPE)
+    if r.returncode != 0:
+        raise RuntimeError(f"ffmpeg lỗi khi tạo bản xem trước: {r.stderr.decode(errors='replace')[-300:]}")
+    return out

@@ -17,7 +17,7 @@ CHAT = {"id": 1111}
 
 def script_json(title="Tóm lại là trà sữa", hook="Bạn có biết…", n=5):
     return json.dumps({"title": title, "caption": "cap", "hashtags": ["vui", "#trend"], "hook": hook,
-                       "scenes": [{"n": 9, "narration": f"câu {i}", "visual_prompt": "a cat",
+                       "scenes": [{"n": 9, "narration": f"câu {i} " + "từ " * 30, "visual_prompt": "a cat",
                                    "visual_kind": "image"} for i in range(n)], "cta": "Follow nha"},
                       ensure_ascii=False)
 

@@ -1,8 +1,9 @@
 """Background worker: runs queued jobs and schedules periodic crawls.
 
-Two lanes run side by side, each one job at a time:
+Three lanes run side by side, each one job at a time:
   - gpu:   produce (voice, images, render) - only one heavy job at a time
-  - light: crawl, suggest_topics, script, publish - so a script edit never waits behind a long render
+  - publish: uploads, which can take minutes for long videos
+  - light: crawl, suggest_topics, script - so a script edit never waits behind a long render
 
 Run from the project root in its own terminal:
 
@@ -27,13 +28,16 @@ from .models import Job, Video, utcnow
 from .services.crawl import run_crawl
 from .services import settings as cfg
 from .services.notify import notify
+from .services.actions import enqueue
+from .services.publish import run_publish_job
 from .services.production import run_produce_job
+from .services import autopilot
 from .services.scripts import run_script_job
 from .services.topics import suggest_topics
 
 log = logging.getLogger("worker")
-GPU_TYPES = ["produce"]
-LANES = ["light", "gpu"]
+LANE_TYPES = {"gpu": ["produce"], "publish": ["publish"]}  # everything else runs in "light"
+LANES = ["light", "gpu", "publish"]
 
 
 def _enqueue_once(job_type: str, payload: dict) -> Job | None:
@@ -73,7 +77,11 @@ def requeue_interrupted() -> int:
     with Session(engine) as s:
         jobs = s.exec(select(Job).where(Job.status == "running")).all()
         for j in jobs:
-            j.status, j.started_at = "queued", None
+            if j.type == "publish":  # it may already be online: never upload twice on our own
+                _record_failure(s, j, "Bị ngắt khi đang đăng. Kiểm tra kênh xem video đã lên chưa, rồi mới bấm Thử lại.")
+                j.finished_at = utcnow()
+            else:
+                j.status, j.started_at = "queued", None
             s.add(j)
         s.commit()
         return len(jobs)
@@ -82,7 +90,8 @@ def requeue_interrupted() -> int:
 def claim_next_job(lane: str) -> int | None:
     with Session(engine) as s:
         q = select(Job).where(Job.status == "queued")
-        q = q.where(Job.type.in_(GPU_TYPES) if lane == "gpu" else Job.type.not_in(GPU_TYPES))
+        special = [t for types in LANE_TYPES.values() for t in types]
+        q = q.where(Job.type.in_(LANE_TYPES[lane]) if lane in LANE_TYPES else Job.type.not_in(special))
         job = s.exec(q.order_by(Job.created_at).limit(1).with_for_update(skip_locked=True)).first()
         if not job:
             return None
@@ -116,6 +125,9 @@ def _execute(s: Session, job: Job) -> None:
     elif job.type == "produce":
         job.result = run_produce_job(s, int(p["video_id"]), p.get("revision"))
         job.status = "done"
+    elif job.type == "publish":
+        job.result = run_publish_job(s, int(p["video_id"]))
+        job.status = "done"
     else:
         raise ValueError(f"Loại job chưa hỗ trợ: {job.type}")
 
@@ -124,7 +136,11 @@ def _record_failure(s: Session, job: Job, err: str) -> None:
     job.status, job.error = "failed", err
     vid = (job.payload or {}).get("video_id")
     video = s.get(Video, vid) if vid else None
-    if video is not None:
+    if (video is not None and video.autopilot_id and job.type in ("script", "produce")
+            and not (job.payload or {}).get("retried")):  # nobody is watching a daily plan: try once more by itself
+        enqueue(s, video, job.type, **{**{k: v for k, v in job.payload.items() if k != "video_id"}, "retried": True})
+        s.add(video)
+    elif video is not None:
         video.status, video.error, video.failed_job_id = "failed", err, job.id
         video.updated_at = utcnow()
         s.add(video)
@@ -151,6 +167,15 @@ def run_job(job_id: int) -> None:
         log.info("Job #%s -> %s", job.id, job.status)
 
 
+def plan_tick() -> None:
+    try:
+        with Session(engine) as s:
+            autopilot.tick(s)
+            autopilot.publish_due(s)
+    except Exception:
+        log.error("Lịch tự động lỗi:\n%s", traceback.format_exc())
+
+
 def lane_loop(lane: str, stop: threading.Event) -> None:
     while not stop.is_set():
         try:
@@ -171,13 +196,13 @@ def main() -> None:
     init_db()
     if n := requeue_interrupted():
         log.info("Chạy lại %s job bị ngắt giữa chừng lần trước", n)
-    sched = None
+    sched = BackgroundScheduler()
+    sched.add_job(plan_tick, "interval", seconds=30, next_run_time=utcnow(), max_instances=1, coalesce=True)
     if CRAWL_INTERVAL_HOURS > 0:
-        sched = BackgroundScheduler()
         sched.add_job(enqueue_scheduled_crawl, "interval", hours=CRAWL_INTERVAL_HOURS,
                       next_run_time=utcnow())
-        sched.start()
         log.info("Crawl định kỳ mỗi %s giờ: %s", CRAWL_INTERVAL_HOURS, CRAWL_SOURCES)
+    sched.start()
     stop = threading.Event()
     threads = [threading.Thread(target=lane_loop, args=(lane, stop), name=f"lane-{lane}", daemon=True)
                for lane in LANES]
@@ -191,8 +216,7 @@ def main() -> None:
         log.info("Dừng worker.")
     finally:
         stop.set()
-        if sched:
-            sched.shutdown(wait=False)
+        sched.shutdown(wait=False)
 
 
 if __name__ == "__main__":

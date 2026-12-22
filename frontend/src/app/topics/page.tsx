@@ -3,8 +3,9 @@
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, fmtTime, type Action, type Script, type Video } from "@/lib/api";
+import { api, fmtLen, fmtTime, type Action, type Script, type Video } from "@/lib/api";
 import { Button, Card, Empty, ErrorBox, Field, inputCls, Notice, OfflineBox, PageHeader, StatusBadge } from "@/components/ui";
+import { FormatPicker, LengthSlider, useFormats } from "@/components/FormatPicker";
 import SceneList from "@/components/SceneList";
 
 const ACTIVE = "suggested,scripting,script_ready,failed";
@@ -103,8 +104,11 @@ function TopicsPage() {
 function NewIdea({ onCreated }: { onCreated: (v: Video) => void }) {
   const [title, setTitle] = useState("");
   const [idea, setIdea] = useState("");
+  const [format, setFormat] = useState("tiktok");
+  const [sec, setSec] = useState<number | null>(null);
+  const chosen = useFormats().find((f) => f.id === format);
   const create = useMutation({
-    mutationFn: () => api.newVideo({ title, idea: idea || undefined, write_now: true }),
+    mutationFn: () => api.newVideo({ title, idea: idea || undefined, write_now: true, format, target_sec: sec }),
     onSuccess: (v) => {
       setTitle("");
       setIdea("");
@@ -129,11 +133,39 @@ function NewIdea({ onCreated }: { onCreated: (v: Video) => void }) {
         rows={2}
         className={inputCls}
       />
+      <FormatPicker value={format} onChange={(f) => { setFormat(f.id); setSec(null); }} />
+      {chosen && <LengthSlider format={chosen} value={sec} onChange={setSec} />}
       <Button onClick={() => create.mutate()} disabled={title.trim().length < 2 || create.isPending}>
         {create.isPending ? "Đang tạo…" : "AI viết kịch bản"}
       </Button>
       {create.isError && <ErrorBox msg={(create.error as Error).message} />}
     </Card>
+  );
+}
+
+function FormatRow({ video, onChanged }: { video: Video; onChanged: () => void }) {
+  const format = useFormats().find((f) => f.id === (video.format ?? "tiktok"));
+  const save = useMutation({
+    mutationFn: (b: { format?: string; target_sec?: number | null }) => api.saveMeta(video.id, b),
+    onSuccess: onChanged,
+  });
+  const [sec, setSec] = useState(video.target_sec);
+  if (!format) return null;
+  return (
+    <details className="rounded-xl bg-sunken p-3">
+      <summary className="text-sm">
+        <b>{format.label}</b>, khoảng {fmtLen(video.target_sec ?? format.default_sec)}. Bấm để đổi
+      </summary>
+      <div className="mt-3 space-y-3 rounded-xl bg-surface p-3">
+        <FormatPicker value={format.id} onChange={(f) => { setSec(null); save.mutate({ format: f.id }); }} />
+        <LengthSlider format={format} value={sec} onChange={setSec} />
+        <Button small variant="secondary" disabled={sec === video.target_sec || save.isPending} onClick={() => save.mutate({ target_sec: sec })}>
+          Lưu độ dài
+        </Button>
+        {video.current_revision > 0 && <p className="text-[13px] text-muted">Kịch bản hiện tại không tự dài ra hay ngắn lại. Đổi xong hãy bấm “Viết lại khác hẳn”.</p>}
+        {save.isError && <ErrorBox msg={(save.error as Error).message} />}
+      </div>
+    </details>
   );
 }
 
@@ -250,6 +282,7 @@ function VideoDetail({ video, onChanged }: { video: Video; onChanged: () => void
         </div>
       )}
 
+      {(video.status === "suggested" || video.status === "script_ready") && <FormatRow video={video} onChanged={onChanged} />}
       {busy && <p className="text-sm font-medium text-accent-strong">AI đang viết… trang sẽ tự cập nhật.</p>}
       {detail.isLoading && <p className="text-sm text-muted">Đang tải kịch bản…</p>}
 

@@ -203,7 +203,7 @@ def test_rejected_video_stays_rejected_and_can_be_restored(session, monkeypatch)
         from backend.app.db import engine
         with Session(engine) as other:
             apply_action(other, v.id, "reject")
-        return json.dumps({"title": "t", "hook": "h", "scenes": [{"narration": "a", "visual_prompt": "b"}] * 3})
+        return json.dumps({"title": "t", "hook": "h", "scenes": [{"narration": "a " * 50, "visual_prompt": "b"}] * 3})
     monkeypatch.setattr(llm, "_complete", reject_meanwhile)
     worker.run_job(session.exec(select(Job.id).where(Job.type == "script")).one())
     session.expire_all()

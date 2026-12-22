@@ -10,8 +10,9 @@ from sqlmodel import Session
 
 from ..config import ROOT
 from ..media import tts, visuals
-from ..media.renderer import RenderOptions, SceneInput, render
+from ..media.renderer import Canvas, RenderOptions, SceneInput, make_preview, render
 from ..models import Video, utcnow
+from . import formats
 from . import settings as cfg
 from .notify import notify
 from .scripts import current_script
@@ -41,6 +42,11 @@ def pick_music(mode: str) -> tuple[str, Path | None]:
     return (mode, None)
 
 
+def clock(sec: float) -> str:
+    s = round(sec)
+    return f"{s // 60} phút {s % 60:02d} giây" if s >= 60 else f"{s} giây"
+
+
 def _set_status(session: Session, video: Video, status: str) -> None:
     video.status, video.updated_at = status, utcnow()
     session.add(video)
@@ -64,7 +70,14 @@ def run_produce_job(session: Session, video_id: int, revision: int | None = None
     work.mkdir(parents=True, exist_ok=True)
     _set_status(session, video, "producing")
 
+    fmt = formats.get(video.format)
+    canvas = Canvas(fmt.width, fmt.height)
     scenes = list(script.scenes)
+    # Long videos: neighbouring scenes share a picture so a 20 minute video does not cost 100 images.
+    ai_images = conf["image.provider"] != "builtin"
+    limit = max(1, int(conf["image.max_per_video"] or 1))
+    group = max(1, -(-len(scenes) // limit)) if ai_images else 1
+    shared: dict | None = None
     max_clips = int(conf["clip.max_scenes"] or 0) if conf["clip.provider"] == "replicate" else 0
     warnings: list[str] = []
     inputs: list[SceneInput] = []
@@ -76,7 +89,11 @@ def run_produce_job(session: Session, video_id: int, revision: int | None = None
             text = f"{text} {script.cta}"
         wav = work / f"voice_{sc.n}.wav"
         tts.synthesize(text, wav, conf)
-        vis = visuals.make_scene_visual(sc.model_dump(), sc.n, work, conf, use_clip=i < max_clips)
+        if shared is not None and i % group and i >= max_clips:
+            vis = {**shared, "warning": None}
+        else:
+            vis = visuals.make_scene_visual(sc.model_dump(), sc.n, work, conf, use_clip=i < max_clips, wide=canvas.wide)
+            shared = vis if vis["kind"] == "image" else None
         if vis["warning"]:
             warnings.append(vis["warning"])
         inputs.append(SceneInput(narration=tts.clean(text), audio=wav, kind=vis["kind"],
@@ -92,9 +109,13 @@ def run_produce_job(session: Session, video_id: int, revision: int | None = None
     music_mode, music_file = pick_music(conf["render.music"])
     out = work / "final.mp4"
     duration = render(inputs, out, RenderOptions(mascot_color=conf["render.mascot_color"] or "#ff9f45",
-                                                 music=music_mode, music_file=music_file, seed=video.id or 0))
+                                                 music=music_mode, music_file=music_file, seed=video.id or 0, canvas=canvas))
+    preview = out
     if out.stat().st_size > TELEGRAM_LIMIT:
-        warnings.append("Video lớn hơn 49 MB nên Telegram chỉ nhận được tin chữ; xem video trên web.")
+        preview = make_preview(out, work / "preview.mp4", duration)
+        warnings.append("Bản trên Telegram đã nén nhỏ; bản đẹp xem và tải trên web.")
+    if not fmt.min_sec * 0.9 <= duration <= fmt.max_sec * 1.1:
+        warnings.append(f"Video dài {round(duration)} giây, ngoài khoảng {fmt.min_sec}–{fmt.max_sec} giây của {fmt.label}.")
 
     session.refresh(video)
     if video.status == "rejected":
@@ -103,18 +124,22 @@ def run_produce_job(session: Session, video_id: int, revision: int | None = None
     video.caption = video.caption or script.caption
     video.hashtags = video.hashtags or script.hashtags
     video.output_path = out.relative_to(ROOT).as_posix()
-    video.preview_path = video.output_path if out.stat().st_size <= TELEGRAM_LIMIT else None
+    video.preview_path = preview.relative_to(ROOT).as_posix() if preview.stat().st_size <= TELEGRAM_LIMIT else None
     video.duration_sec = round(duration, 1)
     video.status, video.error, video.failed_job_id = "review", None, None
     video.updated_at = utcnow()
     session.add(video)
     providers = f"giọng {conf['tts.provider']}, hình {conf['image.provider']}" + (
         f", clip {conf['clip.provider']}" if max_clips else "")
-    text = (f"🎬 Video #{video.id} chờ duyệt · bản {rev} · {round(duration)} giây\n{script.title}\n\n"
+    text = (f"🎬 Video #{video.id} chờ duyệt · bản {rev} · {fmt.label} · {clock(duration)}\n{script.title}\n\n"
             f"Caption: {script.caption}\n{' '.join(script.hashtags)}\n\n({providers})")
     if warnings:
         text += "\n⚠️ " + "\n⚠️ ".join(warnings)
     text += "\n\n↩️ Reply để sửa nội dung (sẽ viết lại kịch bản), hoặc bấm nút bên dưới."
-    notify(session, "video_ready", text[:1000], video_id=video.id, revision=rev)
+    if video.auto_publish:
+        from .actions import schedule_publish
+        schedule_publish(session, video)
+    else:
+        notify(session, "video_ready", text[:1000], video_id=video.id, revision=rev)
     session.commit()
     return {"video_id": video.id, "revision": rev, "duration": round(duration, 1), "warnings": warnings}

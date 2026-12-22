@@ -8,15 +8,16 @@ import Mascot from "./Mascot";
 import NotificationBell from "./NotificationBell";
 import ThemePicker from "./ThemePicker";
 
-const NAV: { href: string; label: string; icon: IconName; soon?: boolean }[] = [
+const NAV: { href: string; label: string; icon: IconName }[] = [
   { href: "/board", label: "Bảng sản xuất", icon: "board" },
   { href: "/", label: "Xu hướng", icon: "trend" },
   { href: "/topics", label: "Chủ đề & kịch bản", icon: "script" },
+  { href: "/autopilot", label: "Tự động mỗi ngày", icon: "clock" },
   { href: "/videos", label: "Video", icon: "film" },
   { href: "/approval", label: "Hàng chờ duyệt", icon: "check" },
   { href: "/jobs", label: "Việc đang chạy", icon: "jobs" },
   { href: "/settings", label: "Cài đặt AI & key", icon: "gear" },
-  { href: "/accounts", label: "Kênh kết nối", icon: "plug", soon: true },
+  { href: "/accounts", label: "Kênh kết nối", icon: "plug" },
 ];
 
 export default function Sidebar() {
@@ -53,7 +54,6 @@ export default function Sidebar() {
               >
                 <Icon name={n.icon} />
                 {n.label}
-                {n.soon && <span className={`ml-auto text-xs ${active ? "" : "text-muted"}`}>sắp có</span>}
               </Link>
             );
           })}

@@ -59,6 +59,48 @@ export type VideoStatus =
   | "suggested" | "scripting" | "script_ready" | "producing" | "rendering" | "review"
   | "approved" | "scheduled" | "publishing" | "published" | "failed" | "rejected";
 
+export type Platform = "youtube" | "tiktok" | "facebook";
+
+export interface Format {
+  id: string;
+  label: string;
+  platform: Platform;
+  min_sec: number;
+  max_sec: number;
+  default_sec: number;
+  long: boolean;
+  aspect: string;
+}
+
+export interface Account {
+  platform: Platform;
+  label: string;
+  connected: boolean;
+  name: string | null;
+  connected_at: string | null;
+}
+
+export interface PlanInput {
+  name: string;
+  enabled: boolean;
+  format: string;
+  target_sec: number | null;
+  mode: "trend" | "theme" | "series";
+  theme: string;
+  per_day: number;
+  start_time: string;
+  end_time: string;
+  targets: Platform[];
+  auto_publish: boolean;
+}
+
+export interface Plan extends PlanInput {
+  id: number;
+  note: string | null;
+  counts: Partial<Record<VideoStatus, number>>;
+  next_slots: string[];
+}
+
 export interface Video {
   id: number;
   channel_id: number | null;
@@ -76,6 +118,14 @@ export interface Video {
   duration_sec: number | null;
   error: string | null;
   failed_step?: string | null;
+  format: string | null;
+  target_sec: number | null;
+  targets: Platform[] | null;
+  auto_publish: boolean | null;
+  autopilot_id: number | null;
+  episode: number | null;
+  scheduled_at: string | null;
+  published: Partial<Record<Platform, { id: string; url: string | null; note: string | null }>>;
   created_at: string;
   updated_at: string;
 }
@@ -138,7 +188,7 @@ export interface SettingsView {
   default_models: Record<string, string>;
 }
 
-export type Action = "make" | "rewrite" | "edit" | "build" | "rebuild" | "approve" | "reject" | "restore" | "retry";
+export type Action = "make" | "rewrite" | "edit" | "build" | "rebuild" | "approve" | "reject" | "restore" | "retry" | "publish" | "unschedule";
 
 export const api = {
   trends: (params: { source?: string; hours?: number; limit?: number }) => {
@@ -158,7 +208,7 @@ export const api = {
 
   videos: (status?: string) => request<Video[]>(`/api/videos${status ? `?status=${status}` : ""}`),
   video: (id: number) => request<{ video: Video; revisions: Revision[] }>(`/api/videos/${id}`),
-  newVideo: (body: { title: string; idea?: string; write_now?: boolean }) =>
+  newVideo: (body: { title: string; idea?: string; write_now?: boolean; format?: string; target_sec?: number | null }) =>
     request<Video>("/api/videos", { method: "POST", body: JSON.stringify(body) }),
   action: (id: number, body: { action: Action; revision?: number; instruction?: string }) =>
     request<{ ok: boolean; message: string }>(`/api/videos/${id}/actions`, {
@@ -170,8 +220,33 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(script),
     }),
-  saveMeta: (id: number, body: { title?: string; caption?: string; hashtags?: string[] }) =>
+  saveMeta: (
+    id: number,
+    body: {
+      title?: string;
+      caption?: string;
+      hashtags?: string[];
+      format?: string;
+      target_sec?: number | null;
+      targets?: Platform[];
+      scheduled_at?: string | null;
+    },
+  ) =>
     request<Video>(`/api/videos/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+
+  formats: () => request<{ formats: Format[] }>("/api/formats"),
+  accounts: () => request<Account[]>("/api/accounts"),
+  disconnect: (p: Platform) => request<{ ok: boolean }>(`/api/accounts/${p}`, { method: "DELETE" }),
+  connectFacebook: (token: string, page_id?: string) =>
+    request<{ connected?: string; pages?: { id: string; name: string }[] }>("/api/accounts/facebook", {
+      method: "POST",
+      body: JSON.stringify({ token, page_id }),
+    }),
+  plans: () => request<Plan[]>("/api/autopilots"),
+  savePlan: (id: number | null, body: PlanInput) =>
+    request<Plan>(id ? `/api/autopilots/${id}` : "/api/autopilots", { method: id ? "PUT" : "POST", body: JSON.stringify(body) }),
+  deletePlan: (id: number) => request<{ ok: boolean }>(`/api/autopilots/${id}`, { method: "DELETE" }),
+  runPlan: (id: number) => request<Video>(`/api/autopilots/${id}/run`, { method: "POST" }),
 
   notifications: () => request<{ items: Notification[]; unread: number }>("/api/notifications?limit=30"),
   markRead: (ids?: number[]) =>
@@ -214,6 +289,13 @@ export const UNIT_LABEL: Record<Trend["metric_unit"], string> = {
   views: "lượt xem",
   searches: "lượt tìm",
   hashtag_views: "lượt xem hashtag",
+};
+
+/** 45 -> "45 giây", 480 -> "8 phút" */
+export const fmtLen = (sec: number) => {
+  const s = Math.round(sec);
+  if (s <= 60) return s === 60 ? "1 phút" : `${s} giây`;
+  return s % 60 ? `${Math.floor(s / 60)} phút ${s % 60}` : `${s / 60} phút`;
 };
 
 const nf = new Intl.NumberFormat("vi-VN", { notation: "compact", maximumFractionDigits: 1 });

@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, mediaUrl, type Action, type Video } from "@/lib/api";
+import { api, fmtLen, mediaUrl, type Action, type Platform, type Video } from "@/lib/api";
 import { btnCls, Button, Card, Empty, Field, inputCls, Notice, OfflineBox, PageHeader } from "@/components/ui";
 import Icon from "@/components/Icon";
+import { TargetPicker, useFormats } from "@/components/FormatPicker";
 
 export default function ApprovalPage() {
   const videos = useQuery({ queryKey: ["videos", "review"], queryFn: () => api.videos("review"), refetchInterval: 5_000 });
@@ -30,11 +32,25 @@ export default function ApprovalPage() {
   );
 }
 
+function toLocalInput(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(/Z|[+-]\d\d:\d\d$/.test(iso) ? iso : `${iso}Z`);
+  if (d.getTime() < Date.now()) return "";
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
 function ReviewCard({ video }: { video: Video }) {
   const qc = useQueryClient();
   const [title, setTitle] = useState(video.title ?? "");
   const [caption, setCaption] = useState(video.caption ?? "");
   const [tags, setTags] = useState(video.hashtags.join(" "));
+  const format = useFormats().find((f) => f.id === (video.format ?? "tiktok"));
+  const initial = video.targets ?? (format ? [format.platform] : []);
+  const [picked, setPicked] = useState<Platform[] | null>(null);
+  const targets = picked ?? initial;
+  const [when, setWhen] = useState(toLocalInput(video.scheduled_at));
+  const accounts = useQuery({ queryKey: ["accounts"], queryFn: api.accounts }).data ?? [];
+  const ready = targets.some((t) => accounts.find((a) => a.platform === t)?.connected);
   const [instruction, setInstruction] = useState("");
   const [msg, setMsg] = useState<{ text: string; tone: "ok" | "error" } | null>(null);
   const done = (text: string) => {
@@ -50,8 +66,11 @@ function ReviewCard({ video }: { video: Video }) {
     onError: fail,
   });
   const act = useMutation({
-    mutationFn: (body: { action: Action; instruction?: string }) =>
-      api.action(video.id, { ...body, revision: video.current_revision }),
+    mutationFn: async (body: { action: Action; instruction?: string }) => {
+      if (body.action === "approve")
+        await api.saveMeta(video.id, { targets, scheduled_at: when ? new Date(when).toISOString() : null });
+      return api.action(video.id, { ...body, revision: video.current_revision });
+    },
     onSuccess: (r) => done(r.message),
     onError: fail,
   });
@@ -60,9 +79,9 @@ function ReviewCard({ video }: { video: Video }) {
 
   return (
     <Card className="flex flex-col gap-5 p-5 sm:flex-row">
-      <div className="w-full shrink-0 sm:w-64">
+      <div className={`w-full shrink-0 ${format?.long ? "sm:w-80" : "sm:w-64"}`}>
         {src ? (
-          <video src={src} controls playsInline className="aspect-[9/16] w-full rounded-xl bg-black" />
+          <video src={src} controls playsInline className={`${format?.long ? "aspect-video" : "aspect-[9/16]"} w-full rounded-xl bg-black`} />
         ) : (
           <div className="flex aspect-[9/16] items-center justify-center rounded-xl bg-sunken text-sm text-muted">
             Chưa có file video
@@ -78,7 +97,8 @@ function ReviewCard({ video }: { video: Video }) {
       <div className="min-w-0 flex-1 space-y-3">
         <p className="text-[13px] text-muted">
           Video {video.id}, bản {video.current_revision}
-          {video.duration_sec ? `, ${Math.round(video.duration_sec)} giây` : ""}
+          {video.duration_sec ? `, ${fmtLen(video.duration_sec)}` : ""}
+          {format ? `, ${format.label}` : ""}
         </p>
         {msg && <Notice msg={msg.text} tone={msg.tone} />}
         <Field label="Tiêu đề">
@@ -90,9 +110,19 @@ function ReviewCard({ video }: { video: Video }) {
         <Field label="Hashtag">
           <input value={tags} onChange={(e) => setTags(e.target.value)} className={inputCls} />
         </Field>
+        <TargetPicker value={targets} onChange={setPicked} />
+        <Field label="Giờ đăng (để trống là đăng ngay khi duyệt)">
+          <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} className={`${inputCls} sm:!w-60`} />
+        </Field>
+        {!ready && (
+          <p className="text-sm text-muted">
+            Kênh đã chọn chưa được kết nối, nên duyệt xong bạn sẽ tải video về đăng tay.{" "}
+            <Link href="/accounts" className="font-bold text-accent-strong underline">Kết nối kênh</Link>
+          </p>
+        )}
         <div className="flex flex-wrap gap-2">
           <Button icon="check" onClick={() => act.mutate({ action: "approve" })} disabled={act.isPending || dirty}>
-            Duyệt
+            {!ready ? "Duyệt" : when ? "Duyệt và hẹn giờ" : "Duyệt và đăng ngay"}
           </Button>
           <Button variant="secondary" icon="save" onClick={() => saveMeta.mutate()} disabled={!dirty || saveMeta.isPending}>
             Lưu chữ

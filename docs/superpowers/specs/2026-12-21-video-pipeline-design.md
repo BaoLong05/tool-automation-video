@@ -210,3 +210,10 @@ YouTube Data API `videos.insert` với OAuth của kênh chủ dự án. Cần l
 - Video "từ ý tưởng của tôi" (không cần trend): `POST /api/videos`.
 - n8n: hoãn tích hợp; khi làm sẽ đứng ở rìa (webhook sự kiện, chỉ gửi Telegram, nhận trend qua API), không đổi trạng thái video.
 - Chưa làm: đăng tự động (giai đoạn 3).
+
+## 10. Cập nhật 2026-12-22: đa nền tảng và tự động (theo yêu cầu chủ dự án)
+
+- Năm định dạng (TikTok, YouTube Shorts, YouTube dài, Facebook Reels, Facebook dài); video ngang và video dài không còn nằm trong "Không làm".
+- Đăng qua API chính thức: YouTube, Facebook Page, TikTok (mặc định gửi bản nháp vì app chưa kiểm duyệt chỉ đăng được riêng tư).
+- Lịch mỗi ngày. Nguyên tắc "không đăng khi chưa duyệt" vẫn là mặc định; chủ dự án có thể bật "tự đăng" cho từng lịch.
+- Không bao giờ tự đăng lại một lần tải lên bị ngắt.

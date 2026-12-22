@@ -1,19 +1,23 @@
 from __future__ import annotations
 
-from typing import Optional
+import html
+from datetime import datetime, timezone
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlmodel import Session, select
 
 from trend_miner.collect import SOURCES
 
-from ..config import CRAWL_LIMIT, CRAWL_SOURCES, REGION, SUGGEST_TOPICS_N
+from ..config import CORS_ORIGINS, CRAWL_LIMIT, CRAWL_SOURCES, REGION, SUGGEST_TOPICS_N
 from ..db import get_session
-from ..models import Job, Notification, TrendSnapshot, Video, VideoRevision, utcnow
+from ..models import Account, Autopilot, Job, Notification, TrendSnapshot, Video, VideoRevision, utcnow
 from ..services.actions import ActionError, apply_action
 from ..services.notify import notify
+from ..services import autopilot, formats, oauth
 from ..services import settings as cfg
 from ..services.diagnostics import test_group
 from ..services.channels import default_channel
@@ -187,10 +191,30 @@ def mark_read(req: ReadRequest, session: Session = Depends(get_session)):
     return {"ok": True, "marked": n}
 
 
+def _format(value: str) -> str:
+    if value not in formats.FORMATS:
+        raise HTTPException(400, f"Định dạng không hợp lệ: {value}")
+    return value
+
+
+def _targets(value: Optional[list[str]]) -> Optional[list[str]]:
+    if value is not None and any(p not in formats.PLATFORMS for p in value):
+        raise HTTPException(400, "Nền tảng không hợp lệ")
+    return value
+
+
+@router.get("/formats")
+def list_formats():
+    return {"formats": formats.public(), "platforms": formats.PLATFORMS}
+
+
 class NewVideoRequest(BaseModel):
     title: str = Field(min_length=2, max_length=200)
     idea: Optional[str] = None
     write_now: bool = True
+    format: str = formats.DEFAULT
+    target_sec: Optional[int] = None
+    targets: Optional[list[str]] = None
 
 
 @router.post("/videos", status_code=201)
@@ -198,7 +222,8 @@ def create_video(req: NewVideoRequest, session: Session = Depends(get_session)):
     """A video from your own idea, without a trend."""
     ch = default_channel(session)
     v = Video(channel_id=ch.id, trend_source="manual", trend_item_id=f"manual:{utcnow().timestamp()}",
-              trend_title=req.title.strip(), idea=(req.idea or "").strip() or None)
+              trend_title=req.title.strip(), idea=(req.idea or "").strip() or None,
+              format=_format(req.format), target_sec=req.target_sec, targets=_targets(req.targets))
     session.add(v)
     session.commit()
     session.refresh(v)
@@ -212,6 +237,10 @@ class MetaRequest(BaseModel):
     title: Optional[str] = None
     caption: Optional[str] = None
     hashtags: Optional[list[str]] = None
+    format: Optional[str] = None
+    target_sec: Optional[int] = None
+    targets: Optional[list[str]] = None
+    scheduled_at: Optional[datetime] = None
 
 
 @router.patch("/videos/{video_id}")
@@ -226,6 +255,21 @@ def edit_meta(video_id: int, req: MetaRequest, session: Session = Depends(get_se
         video.caption = req.caption.strip()
     if req.hashtags is not None:
         video.hashtags = [t if t.startswith("#") else f"#{t}" for t in (h.strip() for h in req.hashtags) if t]
+    sent = req.model_fields_set
+    if "format" in sent and req.format != video.format:
+        if video.status not in ("suggested", "script_ready"):
+            raise HTTPException(409, "Chỉ đổi định dạng được trước khi dựng video")
+        video.format, video.target_sec, video.targets = _format(req.format or ""), None, None
+    if "target_sec" in sent:
+        video.target_sec = req.target_sec
+    if "targets" in sent:
+        if video.status in ("publishing", "published"):
+            raise HTTPException(409, "Video đã hoặc đang được đăng")
+        video.targets = _targets(req.targets)
+    if "scheduled_at" in sent:
+        if req.scheduled_at and req.scheduled_at.tzinfo is None:
+            raise HTTPException(400, "Giờ đăng phải kèm múi giờ")
+        video.scheduled_at = req.scheduled_at.astimezone(timezone.utc) if req.scheduled_at else None
     video.updated_at = utcnow()
     session.add(video)
     session.commit()
@@ -254,3 +298,145 @@ def test_settings(group: str, session: Session = Depends(get_session)):
         return {"ok": True, "message": test_group(session, group)}
     except Exception as e:  # shown to the person as is
         return {"ok": False, "message": str(e)[:400]}
+
+
+# ---------- Channels ----------
+@router.get("/accounts")
+def list_accounts(session: Session = Depends(get_session)):
+    rows = {a.platform: a for a in session.exec(select(Account)).all()}
+    return [{"platform": p, "label": label, "connected": p in rows, "name": rows[p].name if p in rows else None,
+             "connected_at": rows[p].connected_at if p in rows else None} for p, label in formats.PLATFORMS.items()]
+
+
+@router.delete("/accounts/{platform}")
+def disconnect(platform: str, session: Session = Depends(get_session)):
+    acc = session.get(Account, platform)
+    if acc:
+        session.delete(acc)
+        session.commit()
+    return {"ok": True}
+
+
+class FacebookToken(BaseModel):
+    token: str = Field(min_length=20)
+    page_id: Optional[str] = None
+
+
+@router.post("/accounts/facebook")
+def connect_facebook(req: FacebookToken, session: Session = Depends(get_session)):
+    try:
+        return oauth.facebook_connect(session, req.token, req.page_id)
+    except oauth.OAuthError as e:
+        raise HTTPException(400, str(e))
+
+
+def _callback_url(request: Request, platform: str) -> str:
+    return f"{str(request.base_url).rstrip('/')}/api/oauth/{platform}/callback"
+
+
+def _oauth_error(msg: str) -> HTMLResponse:
+    return HTMLResponse(f"<meta charset=utf-8><body style='font:18px sans-serif;margin:3rem'><h2>Chưa kết nối được</h2>"
+                        f"<p>{html.escape(msg)}</p><p><a href='{CORS_ORIGINS[0]}/accounts'>Quay lại trang Kênh kết nối</a>", 400)
+
+
+@router.get("/oauth/{platform}/start")
+def oauth_start(platform: Literal["youtube", "tiktok"], request: Request, session: Session = Depends(get_session)):
+    try:
+        return RedirectResponse(oauth.start(session, platform, _callback_url(request, platform)))
+    except oauth.OAuthError as e:
+        return _oauth_error(str(e))
+
+
+@router.get("/oauth/{platform}/callback")
+def oauth_callback(platform: Literal["youtube", "tiktok"], request: Request, code: str = "", state: str = "",
+                   error: str = "", session: Session = Depends(get_session)):
+    if error or not code:
+        return _oauth_error(f"Bạn đã từ chối hoặc nền tảng báo lỗi: {error or 'không có mã'}")
+    try:
+        oauth.finish(session, platform, code, state, _callback_url(request, platform))
+    except oauth.OAuthError as e:
+        return _oauth_error(str(e))
+    return RedirectResponse(f"{CORS_ORIGINS[0]}/accounts?ok={platform}")
+
+
+# ---------- Daily plans ----------
+class PlanRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    enabled: bool = False
+    format: str = formats.DEFAULT
+    target_sec: Optional[int] = None
+    mode: Literal["trend", "theme", "series"] = "trend"
+    theme: str = Field(default="", max_length=4000)
+    per_day: int = Field(default=1, ge=1, le=autopilot.MAX_PER_DAY)
+    start_time: str = Field(default="09:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end_time: str = Field(default="21:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    targets: list[str] = Field(default_factory=list)
+    auto_publish: bool = False
+
+
+def _plan_view(session: Session, p: Autopilot) -> dict:
+    counts = dict(session.exec(select(Video.status, func.count()).where(Video.autopilot_id == p.id)
+                               .group_by(Video.status)).all())
+    return {**p.model_dump(), "counts": counts, "next_slots": autopilot.upcoming(p, utcnow(), 6)}
+
+
+def _fill_plan(p: Autopilot, req: PlanRequest) -> Autopilot:
+    _format(req.format), _targets(req.targets)
+    if req.mode != "trend" and len(req.theme.strip()) < 10:
+        raise HTTPException(400, "Hãy mô tả chủ đề hoặc bối cảnh phim (ít nhất 10 ký tự)")
+    if req.per_day > 1 and req.end_time <= req.start_time:
+        raise HTTPException(400, "Giờ cuối phải sau giờ đầu")
+    for k, v in req.model_dump().items():
+        setattr(p, k, v)
+    p.theme = p.theme.strip()
+    return p
+
+
+@router.get("/autopilots")
+def list_plans(session: Session = Depends(get_session)):
+    return [_plan_view(session, p) for p in session.exec(select(Autopilot).order_by(Autopilot.id)).all()]
+
+
+@router.post("/autopilots", status_code=201)
+def create_plan(req: PlanRequest, session: Session = Depends(get_session)):
+    p = _fill_plan(Autopilot(name=req.name), req)
+    session.add(p)
+    session.commit()
+    session.refresh(p)
+    return _plan_view(session, p)
+
+
+def _plan(session: Session, plan_id: int) -> Autopilot:
+    p = session.get(Autopilot, plan_id)
+    if not p:
+        raise HTTPException(404, "Không tìm thấy lịch")
+    return p
+
+
+@router.put("/autopilots/{plan_id}")
+def update_plan(plan_id: int, req: PlanRequest, session: Session = Depends(get_session)):
+    p = _fill_plan(_plan(session, plan_id), req)
+    session.add(p)
+    session.commit()
+    session.refresh(p)
+    return _plan_view(session, p)
+
+
+@router.delete("/autopilots/{plan_id}")
+def delete_plan(plan_id: int, session: Session = Depends(get_session)):
+    """Videos already made stay; only the schedule goes away."""
+    session.delete(_plan(session, plan_id))
+    session.commit()
+    return {"ok": True}
+
+
+@router.post("/autopilots/{plan_id}/run", status_code=201)
+def run_plan_now(plan_id: int, session: Session = Depends(get_session)):
+    """One extra video right now, always waiting for approval: a safe way to see what the plan makes."""
+    p = _plan(session, plan_id)
+    v = autopilot.create_video(session, p, None, f"{p.id}:thu:{utcnow():%Y%m%dT%H%M%S%f}")
+    v.auto_publish = False
+    session.add(v)
+    session.commit()
+    session.refresh(v)
+    return v
