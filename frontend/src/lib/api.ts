@@ -75,6 +75,7 @@ export interface Video {
   output_path: string | null;
   duration_sec: number | null;
   error: string | null;
+  failed_step?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -137,7 +138,7 @@ export interface SettingsView {
   default_models: Record<string, string>;
 }
 
-export type Action = "make" | "rewrite" | "edit" | "build" | "rebuild" | "approve" | "reject" | "retry";
+export type Action = "make" | "rewrite" | "edit" | "build" | "rebuild" | "approve" | "reject" | "restore" | "retry";
 
 export const api = {
   trends: (params: { source?: string; hours?: number; limit?: number }) => {
@@ -202,20 +203,6 @@ export const STATUS_LABEL: Record<VideoStatus, string> = {
   rejected: "Đã bỏ",
 };
 
-export const STATUS_STYLE: Record<VideoStatus, string> = {
-  suggested: "bg-zinc-100 text-zinc-700 ring-zinc-300",
-  scripting: "bg-blue-50 text-blue-700 ring-blue-200",
-  script_ready: "bg-amber-50 text-amber-800 ring-amber-200",
-  producing: "bg-blue-50 text-blue-700 ring-blue-200",
-  rendering: "bg-blue-50 text-blue-700 ring-blue-200",
-  review: "bg-violet-50 text-violet-700 ring-violet-200",
-  approved: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  scheduled: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  publishing: "bg-blue-50 text-blue-700 ring-blue-200",
-  published: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  failed: "bg-red-50 text-red-700 ring-red-200",
-  rejected: "bg-zinc-100 text-zinc-500 ring-zinc-200",
-};
 
 export const SOURCE_LABEL: Record<Source, string> = {
   youtube: "YouTube",
