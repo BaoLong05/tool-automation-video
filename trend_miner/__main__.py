@@ -12,9 +12,8 @@ import sys
 
 from dotenv import load_dotenv
 
+from .collect import SOURCES, collect
 from .storage import write_jsonl
-
-ALL = ["youtube", "google_trends", "tiktok"]
 
 
 def main() -> int:
@@ -22,7 +21,7 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     load_dotenv()
     p = argparse.ArgumentParser(prog="trend_miner")
-    p.add_argument("--sources", default=",".join(ALL), help=f"comma list from {ALL}")
+    p.add_argument("--sources", default=",".join(SOURCES), help=f"comma list from {SOURCES}")
     p.add_argument("--region", default=os.getenv("REGION", "VN"))
     p.add_argument("--limit", type=int, default=50, help="max YouTube videos")
     p.add_argument("--out", default="data/raw")
@@ -31,21 +30,7 @@ def main() -> int:
     failures = 0
     for src in [s.strip() for s in a.sources.split(",") if s.strip()]:
         try:
-            if src == "youtube":
-                from .sources import youtube
-                items = youtube.fetch(os.getenv("YOUTUBE_API_KEY", ""), region=a.region, limit=a.limit)
-            elif src == "google_trends":
-                from .sources import google_trends
-                items = google_trends.fetch(geo=a.region)
-            elif src == "tiktok":
-                from .sources import tiktok_cc
-                items = tiktok_cc.fetch(region=a.region,
-                                        provider=os.getenv("LLM_PROVIDER", "openai/gpt-4o-mini"),
-                                        api_token=os.getenv("LLM_API_TOKEN", ""),
-                                        url=os.getenv("TIKTOK_CC_URL") or None)
-            else:
-                print(f"[?] Bỏ qua nguồn không rõ: {src}")
-                continue
+            items = collect(src, region=a.region, limit=a.limit)
             path = write_jsonl(items, src, a.out)
             print(f"[OK] {src}: {len(items)} mục -> {path}")
         except Exception as e:  # one source failing should not stop the others
