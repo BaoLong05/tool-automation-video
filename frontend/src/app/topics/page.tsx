@@ -1,15 +1,27 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, fmtTime, MOODS, type Action, type Script, type Video } from "@/lib/api";
-import { Button, Card, ErrorBox, inputCls, Notice, PageHeader, StatusBadge } from "@/components/ui";
+import { api, fmtTime, type Action, type Script, type Video } from "@/lib/api";
+import { Button, Card, Empty, ErrorBox, Field, inputCls, Notice, OfflineBox, PageHeader, StatusBadge } from "@/components/ui";
+import SceneList from "@/components/SceneList";
 
 const ACTIVE = "suggested,scripting,script_ready,failed";
 
-export default function TopicsPage() {
+export default function Page() {
+  return (
+    <Suspense fallback={<p className="text-sm text-muted">Đang tải…</p>}>
+      <TopicsPage />
+    </Suspense>
+  );
+}
+
+function TopicsPage() {
   const qc = useQueryClient();
-  const [selected, setSelected] = useState<number | null>(null);
+  const router = useRouter();
+  const selected = Number(useSearchParams().get("video")) || null;
+  const setSelected = (id: number) => router.replace(`/topics?video=${id}`, { scroll: false });
   const [msg, setMsg] = useState<{ text: string; tone: "ok" | "error" } | null>(null);
   const videos = useQuery({ queryKey: ["videos", ACTIVE], queryFn: () => api.videos(ACTIVE), refetchInterval: 4_000 });
 
@@ -29,13 +41,13 @@ export default function TopicsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Topic & kịch bản" desc="Chọn chủ đề, cho AI viết kịch bản, sửa rồi bấm Dựng video.">
-        <Button variant="secondary" onClick={() => suggest.mutate()} disabled={suggest.isPending}>
-          💡 Gợi ý chủ đề từ xu hướng
+      <PageHeader title="Chủ đề & kịch bản" desc="Chọn chủ đề, để AI viết kịch bản, kéo thả các cảnh cho ưng ý rồi dựng video.">
+        <Button variant="secondary" icon="bulb" onClick={() => suggest.mutate()} disabled={suggest.isPending}>
+          Gợi ý chủ đề từ xu hướng
         </Button>
       </PageHeader>
       {msg && <Notice msg={msg.text} tone={msg.tone} />}
-      {videos.isError && <ErrorBox msg="Không kết nối được backend (uvicorn cổng 8000)." />}
+      {videos.isError && <OfflineBox />}
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[380px_1fr]">
         <div className="space-y-4">
@@ -46,31 +58,29 @@ export default function TopicsPage() {
             }}
           />
           <Card>
-            <p className="border-b border-zinc-200 px-4 py-2 text-xs font-medium uppercase text-zinc-500">
-              Đang làm ({list.length})
-            </p>
-            <ul className="max-h-[65vh] divide-y divide-zinc-100 overflow-y-auto">
+            <h2 className="px-4 pb-2 pt-4 font-bold">Đang làm: {list.length}</h2>
+            <ul className="max-h-[65vh] space-y-0.5 overflow-y-auto px-2 pb-2 pt-1">
               {list.map((v) => (
                 <li key={v.id}>
                   <button
                     onClick={() => setSelected(v.id)}
-                    className={`w-full px-4 py-2.5 text-left hover:bg-zinc-50 ${selected === v.id ? "bg-zinc-100" : ""}`}
+                    className={`w-full rounded-xl px-3 py-2.5 text-left hover:bg-sunken ${selected === v.id ? "bg-sunken ring-2 ring-accent-strong" : ""}`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <p className="line-clamp-2 text-sm font-medium">
-                        #{v.id} {v.title || v.trend_title}
+                      <p className="line-clamp-2 min-w-0 break-words text-sm font-bold">
+                        {v.title || v.trend_title}
                       </p>
                       <StatusBadge status={v.status} />
                     </div>
-                    <p className="mt-0.5 line-clamp-1 text-xs text-zinc-500">
-                      {v.trend_source === "manual" ? "Ý tưởng của bạn" : v.trend_source}
-                      {v.score != null && ` · điểm ${Math.round(v.score)}`} · {fmtTime(v.updated_at)}
+                    <p className="mt-0.5 line-clamp-1 text-xs text-muted">
+                      {v.trend_source === "manual" ? "Ý tưởng của bạn" : "Từ xu hướng"}
+                      {v.score != null && `, điểm ${Math.round(v.score)}`}, {fmtTime(v.updated_at)}
                     </p>
                   </button>
                 </li>
               ))}
               {videos.data && list.length === 0 && (
-                <li className="px-4 py-6 text-sm text-zinc-500">
+                <li className="px-3 py-4 text-sm text-muted">
                   Chưa có chủ đề. Nhập ý tưởng của bạn ở trên, hoặc bấm “Gợi ý chủ đề từ xu hướng”.
                 </li>
               )}
@@ -81,7 +91,9 @@ export default function TopicsPage() {
         {current ? (
           <VideoDetail key={current.id} video={current} onChanged={refresh} />
         ) : (
-          <Card className="p-8 text-sm text-zinc-500">Chọn một chủ đề bên trái để xem và sửa kịch bản.</Card>
+          <Card>
+            <Empty mood="happy" title="Chọn một chủ đề để mở kịch bản" />
+          </Card>
         )}
       </div>
     </div>
@@ -100,18 +112,20 @@ function NewIdea({ onCreated }: { onCreated: (v: Video) => void }) {
     },
   });
   return (
-    <Card className="space-y-2 p-4">
-      <p className="text-sm font-medium">✍️ Làm video từ ý tưởng của bạn</p>
+    <Card className="space-y-2.5 p-4">
+      <h2 className="font-bold">Làm video từ ý tưởng của bạn</h2>
       <input
         value={title}
         onChange={(e) => setTitle(e.target.value)}
+        aria-label="Chủ đề"
         placeholder="Chủ đề, ví dụ: Tóm lại là… deadline"
         className={inputCls}
       />
       <textarea
         value={idea}
         onChange={(e) => setIdea(e.target.value)}
-        placeholder="Góc hài / dặn thêm (không bắt buộc)"
+        aria-label="Dặn thêm cho AI"
+        placeholder="Góc hài hoặc lời dặn thêm, không bắt buộc…"
         rows={2}
         className={inputCls}
       />
@@ -160,20 +174,25 @@ function VideoDetail({ video, onChanged }: { video: Video; onChanged: () => void
   });
 
   const dirty = !!latest && !!draft && JSON.stringify(draft) !== JSON.stringify(latest.script);
+  const complete = !!draft && draft.scenes.every((s) => s.narration.trim() && s.visual_prompt.trim());
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [dirty]);
   const busy = video.status === "scripting";
-  const setScene = (i: number, patch: Partial<Script["scenes"][number]>) =>
-    draft && setDraft({ ...draft, scenes: draft.scenes.map((s, k) => (k === i ? { ...s, ...patch } : s)) });
 
   return (
     <Card className="space-y-5 p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-xs text-zinc-500">
-            Video #{video.id} · {video.trend_source === "manual" ? "ý tưởng của bạn" : `trend ${video.trend_source}`}
-            {video.current_revision > 0 && ` · bản ${video.current_revision}`}
+          <p className="text-[13px] text-muted">
+            Video {video.id}
+            {video.current_revision > 0 && `, bản ${video.current_revision}`}
           </p>
-          <h2 className="text-lg font-semibold">{video.trend_title}</h2>
-          {video.idea && <p className="mt-1 text-sm text-zinc-600">Góc hài: {video.idea}</p>}
+          <h2 className="break-words text-2xl font-black">{video.trend_title}</h2>
+          {video.idea && <p className="mt-1 text-sm text-muted">Góc hài: {video.idea}</p>}
         </div>
         <StatusBadge status={video.status} />
       </div>
@@ -184,39 +203,40 @@ function VideoDetail({ video, onChanged }: { video: Video; onChanged: () => void
       <div className="flex flex-wrap gap-2">
         {video.status === "suggested" && (
           <Button onClick={() => act.mutate({ action: "make" })} disabled={act.isPending}>
-            ✅ AI viết kịch bản
+            AI viết kịch bản
           </Button>
         )}
         {video.status === "script_ready" && (
           <>
-            <Button onClick={() => act.mutate({ action: "build" })} disabled={act.isPending || dirty}>
-              🎬 Dựng video
+            <Button icon="film" onClick={() => act.mutate({ action: "build" })} disabled={act.isPending || dirty}>
+              Dựng video
             </Button>
-            <Button variant="secondary" onClick={() => act.mutate({ action: "rewrite" })} disabled={act.isPending}>
-              🔄 Viết lại khác hẳn
+            <Button variant="secondary" icon="retry" onClick={() => act.mutate({ action: "rewrite" })} disabled={act.isPending}>
+              Viết lại khác hẳn
             </Button>
           </>
         )}
         {video.status === "failed" && (
           <Button onClick={() => act.mutate({ action: "retry" })} disabled={act.isPending}>
-            🔁 Thử lại
+            Thử lại
           </Button>
         )}
         {video.status !== "rejected" && (
-          <Button variant="danger" onClick={() => act.mutate({ action: "reject" })} disabled={act.isPending}>
-            🗑 Bỏ
+          <Button variant="danger" icon="trash" onClick={() => act.mutate({ action: "reject" })} disabled={act.isPending}>
+            Bỏ
           </Button>
         )}
       </div>
-      {dirty && <p className="text-xs text-amber-700">Bạn đã sửa kịch bản: bấm “Lưu bản sửa” trước khi dựng.</p>}
+      {dirty && <p className="text-sm font-medium text-accent-strong">Bạn đang sửa dở. Lưu bản sửa trước khi dựng.</p>}
 
       {(video.status === "suggested" || video.status === "script_ready") && (
-        <div className="space-y-2 rounded-md bg-zinc-50 p-3">
-          <p className="text-sm font-medium">Nhờ AI sửa bằng lời</p>
+        <div className="space-y-2 rounded-xl bg-sunken p-3">
+          <p className="text-sm font-bold">Nhờ AI sửa bằng lời</p>
           <textarea
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}
             rows={2}
+            aria-label="Yêu cầu sửa"
             placeholder='Ví dụ: "hài hơn", "bỏ cảnh 3", "đổi tiêu đề ngắn hơn"'
             className={inputCls}
           />
@@ -230,8 +250,8 @@ function VideoDetail({ video, onChanged }: { video: Video; onChanged: () => void
         </div>
       )}
 
-      {busy && <p className="text-sm text-blue-700">AI đang viết… trang sẽ tự cập nhật.</p>}
-      {detail.isLoading && <p className="text-sm text-zinc-500">Đang tải kịch bản…</p>}
+      {busy && <p className="text-sm font-medium text-accent-strong">AI đang viết… trang sẽ tự cập nhật.</p>}
+      {detail.isLoading && <p className="text-sm text-muted">Đang tải kịch bản…</p>}
 
       {draft && (
         <div className="space-y-4">
@@ -254,65 +274,34 @@ function VideoDetail({ video, onChanged }: { video: Video; onChanged: () => void
             </Field>
           </div>
 
-          <div className="space-y-3">
-            {draft.scenes.map((s, i) => (
-              <div key={i} className="rounded-md border border-zinc-200 p-3">
-                <p className="mb-2 text-xs font-medium text-zinc-500">Cảnh {i + 1}</p>
-                <div className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_220px]">
-                  <textarea
-                    value={s.narration}
-                    rows={2}
-                    onChange={(e) => setScene(i, { narration: e.target.value })}
-                    className={inputCls}
-                    aria-label="Lời đọc"
-                  />
-                  <div className="space-y-2">
-                    <input
-                      value={s.on_screen_text ?? ""}
-                      onChange={(e) => setScene(i, { on_screen_text: e.target.value })}
-                      placeholder="Chữ trên màn hình"
-                      className={inputCls}
-                    />
-                    <select value={s.mood} onChange={(e) => setScene(i, { mood: e.target.value })} className={inputCls}>
-                      {MOODS.map((m) => (
-                        <option key={m} value={m}>
-                          linh vật: {m}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <input
-                  value={s.visual_prompt}
-                  onChange={(e) => setScene(i, { visual_prompt: e.target.value })}
-                  className={`${inputCls} mt-2 text-xs text-zinc-600`}
-                  aria-label="Mô tả hình (tiếng Anh)"
-                  title="Mô tả hình cho AI tạo ảnh (tiếng Anh)"
-                />
-              </div>
-            ))}
-          </div>
+          <SceneList
+            key={draftFor}
+            scenes={draft.scenes}
+            readOnly={video.status !== "script_ready"}
+            onChange={(scenes) => setDraft({ ...draft, scenes })}
+          />
           <Field label="Câu kết (CTA)">
             <input value={draft.cta} onChange={(e) => setDraft({ ...draft, cta: e.target.value })} className={inputCls} />
           </Field>
           {video.status === "script_ready" && (
-            <div className="flex gap-2">
-              <Button onClick={() => save.mutate()} disabled={!dirty || save.isPending}>
-                💾 Lưu bản sửa
+            <div className="flex flex-wrap items-center gap-2">
+              <Button icon="save" onClick={() => save.mutate()} disabled={!dirty || !complete || save.isPending}>
+                Lưu bản sửa
               </Button>
-              <Button variant="ghost" onClick={() => latest && setDraft(structuredClone(latest.script))} disabled={!dirty}>
+              <Button variant="ghost" onClick={() => setDraftFor(null)} disabled={!dirty}>
                 Hoàn tác
               </Button>
+              {!complete && <span className="text-sm text-muted">Mỗi cảnh cần có lời đọc và mô tả hình.</span>}
             </div>
           )}
           {detail.data && detail.data.revisions.length > 1 && (
-            <details className="text-sm text-zinc-600">
-              <summary className="cursor-pointer">Lịch sử {detail.data.revisions.length} bản</summary>
+            <details className="text-sm text-muted">
+              <summary>Lịch sử {detail.data.revisions.length} bản</summary>
               <ul className="mt-2 space-y-1">
                 {detail.data.revisions.map((r) => (
                   <li key={r.id}>
-                    Bản {r.revision} · {r.source} · {fmtTime(r.created_at)}
-                    {r.instruction && <span className="text-zinc-500"> · “{r.instruction}”</span>}
+                    Bản {r.revision}, {fmtTime(r.created_at)}
+                    {r.instruction && <span>: “{r.instruction}”</span>}
                   </li>
                 ))}
               </ul>
@@ -321,14 +310,5 @@ function VideoDetail({ video, onChanged }: { video: Video; onChanged: () => void
         </div>
       )}
     </Card>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block space-y-1">
-      <span className="text-xs font-medium text-zinc-500">{label}</span>
-      {children}
-    </label>
   );
 }
