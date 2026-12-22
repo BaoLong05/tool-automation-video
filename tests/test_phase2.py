@@ -1,0 +1,100 @@
+"""Settings and the video pipeline (builtin visuals + a fake voice, real render)."""
+import json
+import wave
+
+import numpy as np
+import pytest
+from sqlmodel import select
+
+from backend.app.media import tts
+from backend.app.models import Job, Notification, Video, VideoRevision
+from backend.app.services import settings as cfg
+from backend.app.services.actions import apply_action
+from backend.app import worker
+
+
+def test_settings_mask_env_fallback_and_clear(session, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai/gpt-4o-mini")
+    monkeypatch.setenv("LLM_API_TOKEN", "sk-env-123456789")
+    assert cfg.content_model(session) == ("openai/gpt-4o-mini", "sk-env-123456789", None)
+    view = {f["key"]: f for f in cfg.public_view(session)["fields"]}
+    assert view["content.api_key"]["value"] == "••••6789" and view["content.api_key"]["source"] == "env"
+    cfg.update(session, {"content.provider": "gemini", "content.model": "", "content.api_key": "AIza-db-key-0000"})
+    assert cfg.content_model(session) == ("gemini/gemini-2.5-flash", "AIza-db-key-0000", None)
+    cfg.update(session, {"content.api_key": "••••0000"})  # masked value = unchanged
+    assert cfg.get(session, "content.api_key") == "AIza-db-key-0000"
+    cfg.update(session, {"content.api_key": None})  # cleared -> back to .env
+    assert cfg.get(session, "content.api_key") == "sk-env-123456789"
+    cfg.update(session, {"content.provider": "ollama"})
+    assert cfg.content_model(session) == ("ollama/qwen2.5:7b", None, "http://localhost:11434")
+    with pytest.raises(ValueError):
+        cfg.update(session, {"tts.provider": "khong-co"})
+    # the OpenAI content key is reused for images when no image key is set
+    cfg.update(session, {"content.provider": "openai", "content.api_key": "sk-shared-99999999"})
+    assert cfg.openai_key(session, "image.openai_api_key") == "sk-shared-99999999"
+
+
+def fake_tts(text, out, conf):
+    sr = 22050
+    n = int(sr * (0.6 + 0.04 * len(text.split())))
+    pcm = (np.sin(np.arange(n) * 2 * np.pi * 220 / sr) * 3000).astype(np.int16)
+    return tts.write_wav(out, pcm, sr)
+
+
+def test_build_renders_video_and_notifies(session, monkeypatch, tmp_path):
+    from backend.app.services import production
+    monkeypatch.setattr(production.tts, "synthesize", fake_tts)
+    monkeypatch.setattr(production, "MEDIA_DIR", tmp_path)
+    monkeypatch.setattr(production, "ROOT", tmp_path)
+    cfg.update(session, {"render.music": "synth"})
+    v = Video(trend_source="manual", trend_item_id="m:1", trend_title="Deadline", status="script_ready",
+              current_revision=1)
+    session.add(v)
+    session.commit()
+    script = {"title": "Tóm lại là deadline", "caption": "cap", "hashtags": ["#a"], "hook": "Deadline là gì?",
+              "cta": "Follow nha", "scenes": [
+                  {"n": 1, "narration": "Câu một ngắn thôi.", "visual_prompt": "x", "on_screen_text": "Còn 14 ngày",
+                   "mood": "relaxed"},
+                  {"n": 2, "narration": "Câu hai cũng ngắn.", "visual_prompt": "y", "on_screen_text": "3:00 sáng",
+                   "mood": "nonsense"},
+                  {"n": 3, "narration": "Câu ba là hết.", "visual_prompt": "z"}]}
+    session.add(VideoRevision(video_id=v.id, revision=1, script=script))
+    session.commit()
+    apply_action(session, v.id, "build", revision=1)
+    job = session.exec(select(Job).where(Job.type == "produce")).one()
+    assert worker.claim_next_job("light") is None  # produce runs in the gpu lane only
+    assert worker.claim_next_job("gpu") == job.id
+    worker.run_job(job.id)
+    session.expire_all()
+    v = session.get(Video, v.id)
+    assert v.status == "review", v.error
+    out = tmp_path / v.output_path
+    assert out.exists() and out.stat().st_size > 10_000 and v.duration_sec > 2
+    n = session.exec(select(Notification).where(Notification.kind == "video_ready")).one()
+    assert "bản 1" in n.text and "hình builtin" in n.text
+    # stale produce job for an old revision is skipped
+    from backend.app.services.production import run_produce_job
+    assert "skipped" in run_produce_job(session, v.id, revision=0 + 99)
+    # rebuild + approve follow the state rules
+    assert "Đang dựng" in apply_action(session, v.id, "rebuild", revision=1)
+    session.get(Video, v.id).status = "review"
+    session.commit()
+    assert "Đã duyệt" in apply_action(session, v.id, "approve", revision=1)
+
+
+def test_api_settings_and_manual_video(session):
+    from fastapi.testclient import TestClient
+    from backend.app.main import app
+    with TestClient(app) as c:
+        s = c.get("/api/settings").json()
+        assert {g["id"] for g in s["groups"]} >= {"content", "voice", "image", "clip", "telegram"}
+        r = c.put("/api/settings", json={"tts.speed": "1.1", "content.api_key": "secret-abcdef123"})
+        assert r.status_code == 200
+        f = {x["key"]: x for x in r.json()["fields"]}
+        assert f["tts.speed"]["value"] == 1.1 and f["content.api_key"]["value"] == "••••f123"
+        assert c.put("/api/settings", json={"nope": 1}).status_code == 400
+        assert c.post("/api/settings/test/render").json()["ok"]
+        v = c.post("/api/videos", json={"title": "Vì sao mèo thích hộp", "write_now": False}).json()
+        assert v["status"] == "suggested" and v["trend_source"] == "manual"
+        m = c.patch(f"/api/videos/{v['id']}", json={"caption": "mới", "hashtags": ["meo", "#hop"]}).json()
+        assert m["hashtags"] == ["#meo", "#hop"]

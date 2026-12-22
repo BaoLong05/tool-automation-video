@@ -23,10 +23,10 @@ from typing import Any
 import requests
 from sqlmodel import Session, func, select
 
-from .config import (ROOT, CRAWL_LIMIT, CRAWL_SOURCES, REGION, SUGGEST_TOPICS_N, TELEGRAM_BOT_TOKEN,
-                     TELEGRAM_CHAT_ID, TELEGRAM_POLL_TIMEOUT)
+from .config import ROOT, CRAWL_LIMIT, CRAWL_SOURCES, REGION, SUGGEST_TOPICS_N, TELEGRAM_POLL_TIMEOUT
 from .db import engine, init_db
 from .models import Job, Notification, Video
+from .services import settings as cfg
 from .services.actions import STATUS_VI, ActionError, apply_action
 from .services.trends import latest_trends
 
@@ -100,7 +100,8 @@ def keyboard_for(n: Notification) -> dict | None:
         rows = [[_btn("🎬 Dựng video", "build", v, r)],
                 [_btn("🔄 Viết lại", "rewrite", v, r), _btn("🗑 Bỏ", "reject", v, r)]]
     elif n.kind == "video_ready":
-        rows = [[_btn("✅ Duyệt", "approve", v, r), _btn("🗑 Bỏ", "reject", v, r)]]
+        rows = [[_btn("✅ Duyệt", "approve", v, r)],
+                [_btn("🔁 Dựng lại", "rebuild", v, r), _btn("🗑 Bỏ", "reject", v, r)]]
     elif n.kind == "job_failed":
         rows = [[_btn("🔁 Thử lại", "retry", v), _btn("🗑 Bỏ", "reject", v)]]
     else:
@@ -137,7 +138,7 @@ def cmd_trends(s: Session) -> str:
 def cmd_status(s: Session) -> str:
     jobs = s.exec(select(Job).where(Job.status.in_(["queued", "running"])).order_by(Job.created_at)).all()
     lines = ["⚙️ Việc đang chạy/chờ: " + (", ".join(f"#{j.id} {j.type} ({j.status})" for j in jobs) or "không có")]
-    active = ["suggested", "scripting", "script_ready", "failed"]
+    active = ["suggested", "scripting", "script_ready", "producing", "rendering", "review", "failed"]
     counts = dict(s.exec(select(Video.status, func.count()).where(Video.status.in_(active))
                          .group_by(Video.status)).all())
     lines.append("🎞 Video: " + (", ".join(f"{STATUS_VI[k]}: {counts[k]}" for k in active if counts.get(k))
@@ -245,10 +246,7 @@ class Bot:
         n = s.exec(select(Notification).where(Notification.telegram_message_id == message_id)).first()
         if n is None or n.video_id is None:
             return "Tin bạn reply không gắn với video nào. Hãy reply vào tin chủ đề hoặc tin kịch bản."
-        if n.kind == "video_ready":
-            return ("Sửa video bằng reply sẽ có khi phần dựng video tự động xong (giai đoạn 2). "
-                    "Hiện bạn bấm ✅ Duyệt hoặc 🗑 Bỏ.")
-        if n.kind not in ("topic_suggested", "script_ready"):
+        if n.kind not in ("topic_suggested", "script_ready", "video_ready"):
             return "Tin này không sửa bằng reply được. Hãy dùng nút bên dưới tin."
         try:
             return apply_action(s, n.video_id, "edit", n.revision, instruction=text, source="telegram")
@@ -327,13 +325,18 @@ def poll_loop(bot: Bot, stop: threading.Event) -> None:
                 log.error("Lỗi xử lý update:\n%s", traceback.format_exc())
 
 
-def _check_config() -> None:
-    missing = [k for k, v in {"TELEGRAM_BOT_TOKEN": TELEGRAM_BOT_TOKEN,
-                              "TELEGRAM_CHAT_ID": TELEGRAM_CHAT_ID}.items() if not v]
+def _load_config() -> tuple[str, str]:
+    """Token and chat id from the Settings page (database), falling back to .env."""
+    init_db()
+    with Session(engine) as s:
+        token = str(cfg.get(s, "telegram.bot_token") or "").strip()
+        chat = str(cfg.get(s, "telegram.chat_id") or "").strip().strip('"').strip("'")
+    missing = [k for k, v in {"Bot token": token, "Chat ID": chat}.items() if not v]
     if missing:
-        sys.exit(f"Thiếu {', '.join(missing)} trong file .env")
-    if not TELEGRAM_CHAT_ID.lstrip("-").isdigit():
-        sys.exit("TELEGRAM_CHAT_ID phải là dãy số (lấy từ @userinfobot), không phải @username")
+        sys.exit(f"Thiếu {', '.join(missing)}: nhập ở trang Cài đặt → Telegram (hoặc trong .env)")
+    if not chat.lstrip("-").isdigit():
+        sys.exit("Chat ID phải là dãy số (lấy từ @userinfobot), không phải @username")
+    return token, chat
 
 
 def ping(bot: Bot) -> None:
@@ -352,8 +355,8 @@ def main() -> None:
     p = argparse.ArgumentParser(prog="telegram_bot")
     p.add_argument("--ping", action="store_true", help="gửi một tin nhắn thử rồi thoát")
     a = p.parse_args()
-    _check_config()
-    bot = Bot(TelegramAPI(TELEGRAM_BOT_TOKEN), TELEGRAM_CHAT_ID)
+    token, chat_id = _load_config()
+    bot = Bot(TelegramAPI(token), chat_id)
     try:
         if a.ping:
             ping(bot)
@@ -361,10 +364,9 @@ def main() -> None:
         me = bot.api.call("getMe")
     except TelegramError as e:
         sys.exit(f"Không kết nối được Telegram: {e}")
-    init_db()
     stop = threading.Event()
     threading.Thread(target=sender_loop, args=(bot, stop), name="tg-sender", daemon=True).start()
-    log.info("Bot @%s đang chạy, chỉ trả lời chat %s. Ctrl+C để dừng.", me["username"], TELEGRAM_CHAT_ID)
+    log.info("Bot @%s đang chạy, chỉ trả lời chat %s. Ctrl+C để dừng.", me["username"], chat_id)
     try:
         poll_loop(bot, stop)
     except KeyboardInterrupt:

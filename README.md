@@ -101,6 +101,34 @@ python -m backend.app.telegram_bot                 # chạy bot (cần worker ch
 Lệnh trong Telegram: `/trends`, `/status`, `/crawl`, `/suggest`, `/help`. Bot chỉ trả lời đúng `TELEGRAM_CHAT_ID`.
 Nếu log báo lỗi **409**: token đang được một chương trình khác dùng (hoặc bot có webhook), tắt chương trình đó trước.
 
+## Module 3: Dựng video tự động + Cài đặt AI (giai đoạn 2)
+
+Luồng đầy đủ: **chủ đề** (từ trend hoặc ý tưởng của bạn) → **AI viết kịch bản** → bạn sửa/duyệt → **Dựng video** (giọng đọc → hình từng cảnh → ghép 1080×1920 có phụ đề chạy chữ) → **duyệt** trên web hoặc Telegram.
+
+### Cài đặt AI ngay trên giao diện
+
+Vào **Cài đặt AI & key** (http://localhost:3000/settings). Chọn nhà cung cấp, dán API key, bấm **Lưu** rồi **Kiểm tra**. Không cần sửa code hay `.env` (giá trị trong `.env` vẫn được dùng nếu trang Cài đặt để trống).
+
+| Phần | Miễn phí | Trả phí (cần API key) |
+|---|---|---|
+| Viết content | Gemini / Groq (gói free, cần key miễn phí), Ollama chạy trên máy | OpenAI, Claude, OpenRouter… |
+| Giọng đọc | Piper chạy trên máy (tự tải giọng ~60 MB lần đầu vào `data/models/piper`) | OpenAI TTS |
+| Hình minh họa | Linh vật hoạt hình vẽ sẵn (không cần GPU), ComfyUI trên máy | OpenAI Images, Replicate |
+| Clip video AI | (tắt) | Replicate (model text-to-video tùy chọn) |
+
+- **ComfyUI:** mở ComfyUI trước, nhập tên checkpoint (vd `dreamshaper_8.safetensors`). Muốn dùng workflow riêng: Export (API) trong ComfyUI rồi nhập đường dẫn file, dùng `%PROMPT%`, `%NEGATIVE%`, `%SEED%`, `%WIDTH%`, `%HEIGHT%`, `%CHECKPOINT%` làm chỗ điền.
+- **Nhạc nền:** bỏ file mp3/wav vào `data/music/` (nhạc bạn có quyền dùng), mỗi video chọn ngẫu nhiên một bài; không có thì dùng nhạc nhẹ tự tạo.
+- Video lưu ở `data/videos/{id}/r{bản}/final.mp4`, xem trên trang **Video** / **Hàng chờ duyệt**, hoặc nhận qua Telegram.
+
+### Các trang
+
+- **Topic & kịch bản:** nhập ý tưởng của bạn hoặc lấy gợi ý từ trend; sửa từng cảnh (lời đọc, chữ trên màn hình, biểu cảm linh vật, mô tả hình); nhờ AI sửa bằng lời; bấm **Dựng video**.
+- **Video:** tiến độ từng video, dựng lại, tải về.
+- **Hàng chờ duyệt:** xem video, sửa tiêu đề/caption/hashtag, **Duyệt / Dựng lại / Bỏ**, hoặc yêu cầu AI sửa nội dung.
+- **🔔 Thông báo** ở thanh bên.
+
+Worker phải chạy (`python -m backend.app.worker`) thì mới viết kịch bản và dựng video được. Đăng tự động lên YouTube/TikTok chưa có: hiện bấm **Duyệt** rồi tải video về đăng tay.
+
 ### Video demo (trước khi có giai đoạn 2)
 
 ```powershell

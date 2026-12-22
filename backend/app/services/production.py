@@ -1,0 +1,113 @@
+"""Build the video for one script revision: voice -> visuals -> render -> send for approval."""
+from __future__ import annotations
+
+import json
+import logging
+import random
+from pathlib import Path
+
+from sqlmodel import Session
+
+from ..config import ROOT
+from ..media import tts, visuals
+from ..media.renderer import RenderOptions, SceneInput, render
+from ..models import Video, utcnow
+from . import settings as cfg
+from .notify import notify
+from .scripts import current_script
+
+log = logging.getLogger("production")
+MEDIA_DIR = ROOT / "data" / "videos"
+MUSIC_DIR = ROOT / "data" / "music"
+TELEGRAM_LIMIT = 49 * 1024 * 1024
+
+
+def resolved_conf(session: Session) -> dict:
+    conf = cfg.get_all(session)
+    conf["_openai_tts_key"] = cfg.openai_key(session, "tts.openai_api_key")
+    conf["_openai_image_key"] = cfg.openai_key(session, "image.openai_api_key")
+    conf["_replicate_clip_key"] = conf["clip.replicate_api_key"] or conf["image.replicate_api_key"]
+    try:
+        conf["_clip_extra"] = json.loads(conf["clip.replicate_input"] or "{}")
+    except json.JSONDecodeError:
+        raise ValueError("Cài đặt Clip video AI → Tham số thêm không phải JSON hợp lệ") from None
+    return conf
+
+
+def pick_music(mode: str) -> tuple[str, Path | None]:
+    if mode == "folder":
+        files = [p for p in MUSIC_DIR.glob("*") if p.suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg")]
+        return ("file", random.choice(files)) if files else ("synth", None)
+    return (mode, None)
+
+
+def _set_status(session: Session, video: Video, status: str) -> None:
+    video.status, video.updated_at = status, utcnow()
+    session.add(video)
+    session.commit()
+
+
+def run_produce_job(session: Session, video_id: int, revision: int | None = None) -> dict:
+    video = session.get(Video, video_id)
+    if video is None:
+        raise ValueError(f"Không có video #{video_id}")
+    if revision and revision != video.current_revision:
+        return {"skipped": f"bản {revision} đã cũ, bản mới nhất là {video.current_revision}"}
+    script = current_script(session, video)
+    if script is None:
+        raise ValueError("Video chưa có kịch bản")
+    conf = resolved_conf(session)
+    rev = video.current_revision
+    work = MEDIA_DIR / str(video.id) / f"r{rev}"
+    work.mkdir(parents=True, exist_ok=True)
+    _set_status(session, video, "producing")
+
+    scenes = list(script.scenes)
+    max_clips = int(conf["clip.max_scenes"] or 0) if conf["clip.provider"] == "replicate" else 0
+    warnings: list[str] = []
+    inputs: list[SceneInput] = []
+    for i, sc in enumerate(scenes):
+        text = sc.narration
+        if i == 0 and script.hook and script.hook not in text:
+            text = f"{script.hook} {text}"
+        if i == len(scenes) - 1 and script.cta and script.cta not in sc.narration:
+            text = f"{text} {script.cta}"
+        wav = work / f"voice_{sc.n}.wav"
+        tts.synthesize(text, wav, conf)
+        vis = visuals.make_scene_visual(sc.model_dump(), sc.n, work, conf, use_clip=i < max_clips)
+        if vis["warning"]:
+            warnings.append(vis["warning"])
+        inputs.append(SceneInput(narration=tts.clean(text), audio=wav, kind=vis["kind"],
+                                 visual=Path(vis["path"]) if vis["path"] else None,
+                                 on_screen_text=sc.on_screen_text or "", mood=sc.mood))
+    if conf["image.provider"] == "comfyui":
+        visuals.comfyui_free_memory(conf["image.comfyui_url"])
+
+    _set_status(session, video, "rendering")
+    music_mode, music_file = pick_music(conf["render.music"])
+    out = work / "final.mp4"
+    duration = render(inputs, out, RenderOptions(mascot_color=conf["render.mascot_color"] or "#ff9f45",
+                                                 music=music_mode, music_file=music_file, seed=video.id or 0))
+    if out.stat().st_size > TELEGRAM_LIMIT:
+        warnings.append("Video lớn hơn 49 MB nên Telegram chỉ nhận được tin chữ; xem video trên web.")
+
+    session.refresh(video)
+    video.title = video.title or script.title
+    video.caption = video.caption or script.caption
+    video.hashtags = video.hashtags or script.hashtags
+    video.output_path = out.relative_to(ROOT).as_posix()
+    video.preview_path = video.output_path if out.stat().st_size <= TELEGRAM_LIMIT else None
+    video.duration_sec = round(duration, 1)
+    video.status, video.error, video.failed_job_id = "review", None, None
+    video.updated_at = utcnow()
+    session.add(video)
+    providers = f"giọng {conf['tts.provider']}, hình {conf['image.provider']}" + (
+        f", clip {conf['clip.provider']}" if max_clips else "")
+    text = (f"🎬 Video #{video.id} chờ duyệt · bản {rev} · {round(duration)} giây\n{script.title}\n\n"
+            f"Caption: {script.caption}\n{' '.join(script.hashtags)}\n\n({providers})")
+    if warnings:
+        text += "\n⚠️ " + "\n⚠️ ".join(warnings)
+    text += "\n\n↩️ Reply để sửa nội dung (sẽ viết lại kịch bản), hoặc bấm nút bên dưới."
+    notify(session, "video_ready", text[:1000], video_id=video.id, revision=rev)
+    session.commit()
+    return {"video_id": video.id, "revision": rev, "duration": round(duration, 1), "warnings": warnings}

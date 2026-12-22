@@ -12,15 +12,16 @@ FINAL = {"published", "publishing", "rejected"}
 ALLOWED = {
     "make": {"suggested"},
     "rewrite": {"script_ready"},
-    "edit": {"suggested", "script_ready"},
+    "edit": {"suggested", "script_ready", "review"},
     "build": {"script_ready"},
+    "rebuild": {"review", "approved"},
     "retry": {"failed"},
     "approve": {"review"},
     "reject": set(VIDEO_STATUSES) - FINAL,
 }
 # Actions whose button/reply belongs to one script revision.
-REVISION_BOUND = {"rewrite", "edit", "build"}
-STATUS_FOR_JOB = {"script": "scripting"}
+REVISION_BOUND = {"rewrite", "edit", "build", "rebuild", "approve"}
+STATUS_FOR_JOB = {"script": "scripting", "produce": "producing"}
 DEFAULT_REWRITE = "Viết lại một phiên bản khác hẳn: hài hơn, hook mạnh hơn, punchline bất ngờ hơn."
 
 STATUS_VI = {
@@ -70,8 +71,10 @@ def apply_action(session: Session, video_id: int, action: str, revision: int | N
         _enqueue(session, video, "script", instruction=instruction, source=source)
         msg = (f"✍️ Đang sửa kịch bản video #{video.id} theo yêu cầu…" if video.current_revision
                else f"✍️ Đang viết kịch bản cho video #{video.id} theo lời dặn…")
-    elif action == "build":
-        raise ActionError("Dựng video sẽ có ở giai đoạn 2 (đang làm). Kịch bản này đã được giữ lại.")
+    elif action in ("build", "rebuild"):
+        _enqueue(session, video, "produce", revision=video.current_revision)
+        msg = (f"🎬 Đang dựng video #{video.id} (bản {video.current_revision})… "
+               f"Xong sẽ gửi video để bạn duyệt.")
     elif action == "retry":
         failed = session.get(Job, video.failed_job_id) if video.failed_job_id else None
         if failed is None:

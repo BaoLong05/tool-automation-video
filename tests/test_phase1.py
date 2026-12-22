@@ -142,11 +142,14 @@ def test_full_flow_topic_script_reply_edit(session, fake_llm):
                                             "message": {"message_id": script_mid, "chat": CHAT}}})
     ans = api.last("answerCallbackQuery")
     assert ans["show_alert"] and "bản 1 đã cũ" in ans["text"]
-    # "Dựng video" explains it is phase 2 and keeps the script
+    # "Dựng video" queues a produce job for the current revision
     bot.handle(session, {"callback_query": {"id": "c3", "data": f"a:build:{video.id}:2",
                                             "message": {"message_id": 999, "chat": CHAT}}})
-    assert "giai đoạn 2" in api.last("answerCallbackQuery")["text"]
-    assert session.get(Video, video.id).status == "script_ready"
+    assert "Đang dựng video" in api.last("answerCallbackQuery")["text"]
+    session.expire_all()
+    assert session.get(Video, video.id).status == "producing"
+    job = session.exec(select(Job).where(Job.type == "produce")).one()
+    assert job.payload == {"video_id": video.id, "revision": 2}
 
 
 def test_strangers_are_ignored(session):

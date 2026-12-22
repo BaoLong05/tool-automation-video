@@ -200,3 +200,13 @@ YouTube Data API `videos.insert` với OAuth của kênh chủ dự án. Cần l
 - Giữ video ngắn dọc 30–60 giây dù kênh tham khảo có thể làm video dài hơn: nhanh ra video, nhẹ cho 6 GB; template Remotion để sẵn khả năng thêm composition 16:9 sau.
 - Phong cách hoạt hình 2D phẳng + linh vật riêng; danh sách loại trend nhạy cảm.
 - Ngữ cảnh cho kịch bản lấy từ dữ liệu trend đã thu thập (không cào thêm web ở bản đầu).
+
+## 9. Cập nhật 2026-12-22 (theo yêu cầu chủ dự án)
+
+- **Hai chế độ trong cùng hệ thống, chọn trên trang Cài đặt:** miễn phí (Piper, linh vật vẽ sẵn hoặc ComfyUI, Gemini/Groq free hoặc Ollama) và trả phí (OpenAI TTS, OpenAI Images, Replicate cho ảnh và clip video AI, mọi LLM qua LiteLLM).
+- **API key và nhà cung cấp lưu trong bảng `settings`**, nhập/đổi/xóa/kiểm tra trên trang **Cài đặt AI & key**; secret luôn hiển thị ẩn; `.env` chỉ là giá trị dự phòng. Token và chat ID Telegram cũng đặt được ở đây (khởi động lại bot sau khi đổi).
+- **Ghép video bằng Python** (Pillow + OpenCV + ffmpeg từ `imageio-ffmpeg`) thay cho Remotion: chạy thẳng trên Windows, không cần trình duyệt, nhanh. Mục 5.7 về Remotion không còn áp dụng.
+- Phụ đề dùng mốc thời gian ước lượng theo độ dài chữ (chưa dùng Whisper).
+- Video "từ ý tưởng của tôi" (không cần trend): `POST /api/videos`.
+- n8n: hoãn tích hợp; khi làm sẽ đứng ở rìa (webhook sự kiện, chỉ gửi Telegram, nhận trend qua API), không đổi trạng thái video.
+- Chưa làm: đăng tự động (giai đoạn 3).

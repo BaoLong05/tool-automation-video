@@ -1,7 +1,7 @@
 """Background worker: runs queued jobs and schedules periodic crawls.
 
 Two lanes run side by side, each one job at a time:
-  - gpu:   produce, render (phase 2) - only one GPU job at a time
+  - gpu:   produce (voice, images, render) - only one heavy job at a time
   - light: crawl, suggest_topics, script, publish - so a script edit never waits behind a long render
 
 Run from the project root in its own terminal:
@@ -25,11 +25,12 @@ from .db import engine, init_db
 from .models import Job, Video, utcnow
 from .services.crawl import run_crawl
 from .services.notify import notify
+from .services.production import run_produce_job
 from .services.scripts import run_script_job
 from .services.topics import suggest_topics
 
 log = logging.getLogger("worker")
-GPU_TYPES = ["produce", "render"]
+GPU_TYPES = ["produce"]
 LANES = ["light", "gpu"]
 
 
@@ -86,6 +87,9 @@ def _execute(s: Session, job: Job) -> None:
                               "Thử /crawl để lấy trend mới.", job_id=job.id)
     elif job.type == "script":
         job.result = run_script_job(s, int(p["video_id"]), p.get("instruction"), p.get("source", "auto"))
+        job.status = "done"
+    elif job.type == "produce":
+        job.result = run_produce_job(s, int(p["video_id"]), p.get("revision"))
         job.status = "done"
     else:
         raise ValueError(f"Loại job chưa hỗ trợ: {job.type}")
