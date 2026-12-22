@@ -82,10 +82,10 @@ def test_extract_json_handles_fences_and_prose():
 def test_ask_json_retries_then_fails(fake_llm):
     from backend.app.services.scripts import Script
     fake_llm.replies = ["không phải json", script_json()]
-    assert llm.ask_json("x", Script).scenes[0].n == 1  # renumbered
+    assert llm.ask_json("x", Script, ("m", None, None)).scenes[0].n == 1  # renumbered
     fake_llm.replies = ["sai", "sai", "sai"]
     with pytest.raises(llm.LLMError):
-        llm.ask_json("x", Script)
+        llm.ask_json("x", Script, ("m", None, None))
 
 
 def test_full_flow_topic_script_reply_edit(session, fake_llm):

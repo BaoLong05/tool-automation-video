@@ -8,6 +8,7 @@ from sqlmodel import Session, select
 
 from ..models import Video
 from . import llm
+from . import settings as cfg
 from .channels import default_channel
 from .notify import notify
 from .trends import latest_trends
@@ -51,7 +52,8 @@ def suggest_topics(session: Session, n: int, hours: int = 24) -> dict:
                "category": r.get("category"), "views": r.get("views"), "unit": r.get("metric_unit"),
                "velocity_per_hour": r.get("velocity_per_hour")} for k, r in by_key.items()]
     picks = llm.ask_json(llm.prompt("suggest_topics", niche=channel.niche, n=n,
-                                    trends=json.dumps(trends, ensure_ascii=False, default=str)), Picks)
+                                    trends=json.dumps(trends, ensure_ascii=False, default=str)), Picks,
+                         cfg.content_model(session))
     created = 0
     for p in sorted(picks.picks, key=lambda p: -p.score):
         row = by_key.get(p.key)
