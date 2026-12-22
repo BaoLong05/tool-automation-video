@@ -123,7 +123,12 @@ def run_script_job(session: Session, video_id: int, instruction: str | None = No
     video = session.get(Video, video_id)
     if video is None:
         raise ValueError(f"Không có video #{video_id}")
+    if video.status == "rejected":
+        return {"skipped": "video đã bị bỏ"}
     script = generate(session, video, instruction)
+    session.refresh(video)
+    if video.status == "rejected":  # dropped while the AI was writing
+        return {"skipped": "video đã bị bỏ"}
     rev = video.current_revision + 1
     session.add(VideoRevision(video_id=video.id, revision=rev, script=script.model_dump(),
                               instruction=instruction, source=source))

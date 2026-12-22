@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 import traceback
+from datetime import timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from sqlmodel import Session, select
@@ -24,6 +25,7 @@ from .config import (AUTO_SUGGEST_AFTER_CRAWL, CRAWL_INTERVAL_HOURS, CRAWL_LIMIT
 from .db import engine, init_db
 from .models import Job, Video, utcnow
 from .services.crawl import run_crawl
+from .services import settings as cfg
 from .services.notify import notify
 from .services.production import run_produce_job
 from .services.scripts import run_script_job
@@ -54,6 +56,29 @@ def enqueue_scheduled_crawl() -> None:
         log.info("Đã xếp lịch crawl: %s", CRAWL_SOURCES)
 
 
+def suggest_due(s: Session) -> bool:
+    """Suggesting topics costs AI tokens, so it runs at most once per `content.suggest_every_hours`."""
+    hours = float(cfg.get(s, "content.suggest_every_hours") or 0)
+    if not AUTO_SUGGEST_AFTER_CRAWL or hours <= 0:
+        return False
+    last = s.exec(select(Job).where(Job.type == "suggest_topics").order_by(Job.created_at.desc())).first()
+    if last is None:
+        return True
+    t = last.created_at if last.created_at.tzinfo else last.created_at.replace(tzinfo=timezone.utc)
+    return utcnow() - t >= timedelta(hours=hours) - timedelta(minutes=10)
+
+
+def requeue_interrupted() -> int:
+    """Jobs left 'running' by a worker that was closed would otherwise stay stuck forever."""
+    with Session(engine) as s:
+        jobs = s.exec(select(Job).where(Job.status == "running")).all()
+        for j in jobs:
+            j.status, j.started_at = "queued", None
+            s.add(j)
+        s.commit()
+        return len(jobs)
+
+
 def claim_next_job(lane: str) -> int | None:
     with Session(engine) as s:
         q = select(Job).where(Job.status == "queued")
@@ -77,10 +102,10 @@ def _execute(s: Session, job: Job) -> None:
         job.status = "failed" if failed and len(failed) == len(result) else "done"
         if failed:
             job.error = "; ".join(f"{k}: {result[k]['error']}" for k in failed)
-        if job.status == "done" and AUTO_SUGGEST_AFTER_CRAWL:
+        if job.status == "done" and suggest_due(s):
             _enqueue_once("suggest_topics", {"n": SUGGEST_TOPICS_N})
     elif job.type == "suggest_topics":
-        job.result = suggest_topics(s, int(p.get("n", SUGGEST_TOPICS_N)))
+        job.result = suggest_topics(s, int(p.get("n", SUGGEST_TOPICS_N)), include_seen=bool(p.get("manual")))
         job.status = "done"
         if p.get("manual") and not job.result.get("suggested"):
             notify(s, "info", "🤷 Chưa có chủ đề mới phù hợp (đã loại trend nhạy cảm và trend đã làm). "
@@ -144,6 +169,8 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     init_db()
+    if n := requeue_interrupted():
+        log.info("Chạy lại %s job bị ngắt giữa chừng lần trước", n)
     sched = None
     if CRAWL_INTERVAL_HOURS > 0:
         sched = BackgroundScheduler()

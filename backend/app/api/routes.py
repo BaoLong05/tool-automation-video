@@ -104,7 +104,11 @@ def list_videos(status: Optional[str] = None, limit: int = 100, session: Session
     q = select(Video)
     if status:
         q = q.where(Video.status.in_(status.split(",")))
-    return session.exec(q.order_by(Video.updated_at.desc()).limit(limit)).all()
+    videos = session.exec(q.order_by(Video.updated_at.desc()).limit(limit)).all()
+    ids = [v.failed_job_id for v in videos if v.status == "failed" and v.failed_job_id]
+    steps = dict(session.exec(select(Job.id, Job.type).where(Job.id.in_(ids))).all()) if ids else {}
+    return [{**v.model_dump(), "failed_step": steps.get(v.failed_job_id) if v.status == "failed" else None}
+            for v in videos]
 
 
 @router.get("/videos/{video_id}")
