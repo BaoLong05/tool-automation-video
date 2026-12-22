@@ -38,7 +38,7 @@ FORMATS = {f.id: f for f in [
 ]}
 DEFAULT = "tiktok"
 # Spoken Vietnamese words per second at speed 1.0 (Piper measured on a real video, pauses included).
-WORDS_PER_SEC = {"piper": 4.0, "openai": 3.2}
+WORDS_PER_SEC = {"piper": 4.0, "supertonic": 3.5}  # others: about 3.2
 
 
 def get(format_id: str | None) -> Format:

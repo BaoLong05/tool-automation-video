@@ -39,8 +39,45 @@ FIELDS: list[dict[str, Any]] = [
      "type": "number", "default": 12,
      "help": "Mỗi lần gợi ý là một lần gọi AI. 0 = tắt, chỉ gợi ý khi bạn bấm nút hoặc gõ /suggest."},
     # ---- voice ----
-    {"key": "tts.provider", "group": "voice", "label": "Giọng đọc", "type": "select", "default": "piper",
-     "options": [["piper", "Piper - chạy trên máy (miễn phí)"], ["openai", "OpenAI TTS (trả phí)"]]},
+    {"key": "tts.provider", "group": "voice", "label": "Giọng đọc", "type": "select", "default": "supertonic",
+     "options": [["supertonic", "Supertonic 3 - chạy trên máy (miễn phí, 10 giọng)"],
+                 ["gemini", "Google Gemini TTS - diễn cảm nhất (có gói miễn phí)"],
+                 ["vieneu", "VieNeu-TTS v3 - giọng Việt chạy trên máy (miễn phí, nên có GPU)"],
+                 ["elevenlabs", "ElevenLabs (trả phí)"], ["azure", "Azure Speech - Hoài My, Nam Minh"],
+                 ["openai", "OpenAI TTS (trả phí)"], ["piper", "Piper - giọng cũ (miễn phí, rất nhẹ)"]]},
+    {"key": "tts.supertonic_voice", "group": "voice", "label": "Giọng Supertonic", "type": "select", "default": "F5",
+     "options": [[f"{g}{i}", f"{'Nữ' if g == 'F' else 'Nam'} {i}"] for g in "FM" for i in range(1, 6)],
+     "help": "Bấm Nghe thử để chọn giọng hợp với kênh. Lần đầu tự tải khoảng 130 MB."},
+    {"key": "tts.gemini_api_key", "group": "voice", "label": "Gemini API key", "type": "secret", "default": "",
+     "help": "Lấy tại aistudio.google.com/apikey. Để trống = dùng key Gemini ở phần viết content (nếu có). "
+             "Gói miễn phí giới hạn số lượt gọi, và Google có thể dùng nội dung để cải thiện sản phẩm."},
+    {"key": "tts.gemini_model", "group": "voice", "label": "Model Gemini TTS", "type": "select",
+     "default": "gemini-3.8-flash-tts",
+     "options": [["gemini-3.8-flash-tts", "3.8 Flash TTS"], ["gemini-3.8-flash-lite-tts", "3.8 Flash-Lite TTS (rẻ hơn)"]]},
+    {"key": "tts.gemini_voice", "group": "voice", "label": "Giọng Gemini", "type": "select", "default": "Sulafat",
+     "options": [["Sulafat", "Sulafat (ấm áp)"], ["Aoede", "Aoede (nhẹ nhàng)"], ["Leda", "Leda (trẻ trung)"],
+                 ["Kore", "Kore (chắc chắn)"], ["Achernar", "Achernar (dịu)"], ["Vindemiatrix", "Vindemiatrix (hiền)"],
+                 ["Puck", "Puck (vui nhộn)"], ["Charon", "Charon (kể thông tin)"], ["Fenrir", "Fenrir (sôi nổi)"],
+                 ["Achird", "Achird (thân thiện)"], ["Algieba", "Algieba (mượt)"], ["Algenib", "Algenib (khàn, trầm)"],
+                 ["Gacrux", "Gacrux (chững chạc)"], ["Sadachbia", "Sadachbia (hoạt bát)"],
+                 ["Enceladus", "Enceladus (thì thầm)"]]},
+    {"key": "tts.gemini_style", "group": "voice", "label": "Phong cách đọc (Gemini)", "type": "textarea",
+     "default": "Kể chuyện tiếng Việt tự nhiên, ấm áp, có cảm xúc, nhịp vừa phải",
+     "help": "Viết bằng lời thường, ví dụ: hài hước, tinh nghịch; hoặc hồi hộp như phim trinh thám."},
+    {"key": "tts.vieneu_voice", "group": "voice", "label": "Giọng VieNeu", "type": "text", "default": "",
+     "help": "Ví dụ: Hải Đăng, Quỳnh Anh, Thiện Minh. Để trống = giọng mặc định. "
+             "Cần chạy một lần: pip install vieneu (lần đầu tự tải model)."},
+    {"key": "tts.elevenlabs_api_key", "group": "voice", "label": "ElevenLabs API key", "type": "secret", "default": ""},
+    {"key": "tts.elevenlabs_model", "group": "voice", "label": "Model ElevenLabs", "type": "select",
+     "default": "eleven_v4", "options": [["eleven_v4", "Eleven v4"], ["eleven_v3", "Eleven v3"],
+                                         ["eleven_flash_v2_5", "Flash v2.5 (nhanh, rẻ)"]]},
+    {"key": "tts.elevenlabs_voice", "group": "voice", "label": "Voice ID ElevenLabs", "type": "text",
+     "default": "JBFqnCBsd6RMkjVDRZzb", "help": "Copy Voice ID trong thư viện giọng của ElevenLabs."},
+    {"key": "tts.azure_api_key", "group": "voice", "label": "Azure Speech key", "type": "secret", "default": ""},
+    {"key": "tts.azure_region", "group": "voice", "label": "Vùng Azure", "type": "text", "default": "southeastasia"},
+    {"key": "tts.azure_voice", "group": "voice", "label": "Giọng Azure", "type": "select",
+     "default": "vi-VN-HoaiMyNeural",
+     "options": [["vi-VN-HoaiMyNeural", "Hoài My (nữ)"], ["vi-VN-NamMinhNeural", "Nam Minh (nam)"]]},
     {"key": "tts.piper_voice", "group": "voice", "label": "Giọng Piper", "type": "select",
      "default": "vi_VN-vais1000-medium",
      "options": [["vi_VN-vais1000-medium", "vais1000 (nữ, chất lượng vừa)"],
@@ -265,11 +302,28 @@ def content_model(session: Session) -> tuple[str, str | None, str | None]:
     return f"{provider}/{model}", key, base
 
 
-def openai_key(session: Session, specific: str) -> str | None:
-    """A specific OpenAI key, or the content key when content also uses OpenAI."""
+def provider_key(session: Session, specific: str, provider: str) -> str | None:
+    """A specific key, or the content key when content uses the same provider."""
     key = get(session, specific)
     if key:
         return key
-    if get(session, "content.provider") == "openai":
+    if get(session, "content.provider") == provider:
         return get(session, "content.api_key") or None
     return None
+
+
+def openai_key(session: Session, specific: str) -> str | None:
+    return provider_key(session, specific, "openai")
+
+
+def preview_values(values: dict[str, Any]) -> dict[str, Any]:
+    """Voice settings typed on the page but not saved yet, checked like saved ones."""
+    out = {}
+    for key, value in values.items():
+        field = BY_KEY.get(key)
+        if field is None or field["group"] != "voice":
+            continue
+        if value in (None, "") or (field["type"] == "secret" and str(value).startswith("••••")):
+            continue
+        out[key] = _coerce(field, value)
+    return out

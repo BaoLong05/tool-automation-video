@@ -4,7 +4,7 @@ import html
 from datetime import datetime, timezone
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
@@ -19,7 +19,7 @@ from ..services.actions import ActionError, apply_action
 from ..services.notify import notify
 from ..services import autopilot, formats, oauth
 from ..services import settings as cfg
-from ..services.diagnostics import test_group
+from ..services.diagnostics import test_group, voice_sample
 from ..services.channels import default_channel
 from ..services.scripts import Script, format_script
 from ..services.trends import history, latest_trends
@@ -298,6 +298,19 @@ def test_settings(group: str, session: Session = Depends(get_session)):
         return {"ok": True, "message": test_group(session, group)}
     except Exception as e:  # shown to the person as is
         return {"ok": False, "message": str(e)[:400]}
+
+
+class VoicePreview(BaseModel):
+    values: dict = {}
+    text: Optional[str] = Field(default=None, max_length=300)
+
+
+@router.post("/settings/voice/preview")
+def preview_voice(req: VoicePreview, session: Session = Depends(get_session)):
+    try:
+        return Response(voice_sample(session, req.values, req.text), media_type="audio/wav")
+    except Exception as e:  # shown to the person as is
+        raise HTTPException(400, str(e)[:400])
 
 
 # ---------- Channels ----------
