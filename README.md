@@ -1,6 +1,20 @@
 # tool-automation-video
 Tự động tìm topic thịnh hành → viết kịch bản → dựng video → duyệt → đăng (YouTube, Facebook Page, TikTok).
 
+## Giao diện
+
+**Bảng sản xuất:** kéo thẻ sang cột kế tiếp để viết kịch bản, dựng video, duyệt.
+
+![Bảng sản xuất kéo thả](docs/images/bang-san-xuat.png)
+
+**Chủ đề & kịch bản:** nhập ý tưởng, chọn loại video và độ dài, AI viết kịch bản.
+
+![Trang chủ đề và kịch bản](docs/images/chu-de-kich-ban.png)
+
+**Xu hướng:** chủ đề đang lên từ YouTube và Google Trends, xếp theo tốc độ tăng.
+
+![Trang xu hướng](docs/images/xu-huong.png)
+
 ## Module 1: Thu thập xu hướng (`trend_miner`)
 
 | Nguồn | Cách lấy | Cần gì |
