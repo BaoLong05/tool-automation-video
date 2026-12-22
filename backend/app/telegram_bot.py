@@ -25,7 +25,8 @@ from sqlmodel import Session, func, select
 
 from .config import ROOT, CRAWL_LIMIT, CRAWL_SOURCES, REGION, SUGGEST_TOPICS_N, TELEGRAM_POLL_TIMEOUT
 from .db import engine, init_db
-from .models import Job, Notification, Video
+from .models import Autopilot, Job, Notification, Video
+from .services import formats
 from .services import settings as cfg
 from .services.actions import STATUS_VI, ActionError, apply_action
 from .services.trends import latest_trends
@@ -41,6 +42,8 @@ HELP = (
     "/status - việc đang chạy và video chờ duyệt\n"
     "/crawl - thu thập xu hướng ngay\n"
     "/suggest - gợi ý chủ đề ngay từ xu hướng đã có\n"
+    "/auto - lịch tự động mỗi ngày\n"
+    "/auto_off - dừng tất cả lịch tự động\n"
     "/help - hướng dẫn"
 )
 
@@ -138,7 +141,8 @@ def cmd_trends(s: Session) -> str:
 def cmd_status(s: Session) -> str:
     jobs = s.exec(select(Job).where(Job.status.in_(["queued", "running"])).order_by(Job.created_at)).all()
     lines = ["⚙️ Việc đang chạy/chờ: " + (", ".join(f"#{j.id} {j.type} ({j.status})" for j in jobs) or "không có")]
-    active = ["suggested", "scripting", "script_ready", "producing", "rendering", "review", "failed"]
+    active = ["suggested", "scripting", "script_ready", "producing", "rendering", "review", "scheduled",
+              "publishing", "failed"]
     counts = dict(s.exec(select(Video.status, func.count()).where(Video.status.in_(active))
                          .group_by(Video.status)).all())
     lines.append("🎞 Video: " + (", ".join(f"{STATUS_VI[k]}: {counts[k]}" for k in active if counts.get(k))
@@ -148,6 +152,29 @@ def cmd_status(s: Session) -> str:
     for v in waiting:
         lines.append(f"  • #{v.id} {v.title or v.trend_title} (bản {v.current_revision})")
     return "\n".join(lines)
+
+
+def cmd_auto(s: Session) -> str:
+    plans = s.exec(select(Autopilot).order_by(Autopilot.id)).all()
+    if not plans:
+        return "Chưa có lịch tự động nào. Tạo ở trang Tự động mỗi ngày trên web."
+    lines = ["🤖 Lịch tự động (bấm /auto_on hoặc /auto_off để bật, tắt tất cả):"]
+    for p in plans:
+        lines.append(f"{'🟢' if p.enabled else '⚪️'} {p.name}: {p.per_day} video/ngày, "
+                     f"{formats.get(p.format).label}, {p.start_time}–{p.end_time}, "
+                     f"{'tự đăng' if p.auto_publish else 'chờ duyệt'}")
+        if p.note:
+            lines.append(f"   {p.note}")
+    return "\n".join(lines)
+
+
+def _auto_switch(s: Session, on: bool) -> str:
+    plans = s.exec(select(Autopilot)).all()
+    for p in plans:
+        p.enabled = on
+        s.add(p)
+    s.commit()
+    return cmd_auto(s)
 
 
 def cmd_crawl(s: Session) -> str:
@@ -163,7 +190,8 @@ def cmd_suggest(s: Session) -> str:
 
 
 COMMANDS = {"/start": None, "/help": None, "/trends": cmd_trends, "/status": cmd_status,
-            "/crawl": cmd_crawl, "/suggest": cmd_suggest}
+            "/crawl": cmd_crawl, "/suggest": cmd_suggest, "/auto": cmd_auto,
+            "/auto_on": lambda s: _auto_switch(s, True), "/auto_off": lambda s: _auto_switch(s, False)}
 
 
 # ---------- update handling ----------
@@ -259,9 +287,10 @@ class Bot:
         path = (ROOT / (video.preview_path or video.output_path)) if video and (
             video.preview_path or video.output_path) else None
         if path is not None and path.exists():
+            fmt = formats.get(video.format)
             return self.api.call_multipart(
                 "sendVideo", {"video": str(path)}, chat_id=self.chat_id, caption=n.text[:1024],
-                supports_streaming="true", width=1080, height=1920,
+                supports_streaming="true", width=fmt.width, height=fmt.height,
                 **({"duration": int(video.duration_sec)} if video.duration_sec else {}),
                 **({"reply_markup": keyboard_for(n)} if keyboard_for(n) else {}))
         return self.send(n.text[:4096], markup=keyboard_for(n))
