@@ -27,3 +27,8 @@ __pycache__/
 data/
 # Vendored Crawl4AI source (installed with pip install -e .\skill); contains its own .env.txt with API keys
 skill/
+
+# test database
+tests/.test.db
+/.agents
+/.claude
