@@ -11,7 +11,7 @@ const STATUS: Record<Job["status"], { label: string; stage: string }> = {
   failed: { label: "Lỗi", stage: "--s-fail" },
 };
 const TYPE: Record<string, string> = {
-  crawl: "Thu thập xu hướng", suggest_topics: "Chọn chủ đề", script: "Viết kịch bản", produce: "Dựng video",
+  crawl: "Thu thập xu hướng", suggest_topics: "Chọn chủ đề", script: "Viết kịch bản", produce: "Dựng video", publish: "Đăng lên kênh",
 };
 
 /** One readable line per job; crawl results are per source, the other jobs return plain numbers. */
@@ -20,6 +20,7 @@ function summary(j: Job): string {
   if (typeof r.skipped === "string") return `Bỏ qua: ${r.skipped}`;
   if (j.type === "suggest_topics" && j.result) return `Xem ${r.candidates} xu hướng, gợi ý ${r.suggested} chủ đề`;
   if (j.type === "script" && j.result) return `Video ${r.video_id}, bản ${r.revision}, ${r.scenes} cảnh`;
+  if (j.type === "publish" && j.result) return `Đã đăng video ${r.video_id}`;
   if (j.type === "produce" && j.result) return `Video ${r.video_id}, dài ${r.duration} giây`;
   return "";
 }

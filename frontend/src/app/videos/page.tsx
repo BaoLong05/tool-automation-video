@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, fmtTime, mediaUrl, type Action, type Video, type VideoStatus } from "@/lib/api";
+import { api, fmtLen, fmtTime, mediaUrl, type Action, type Video, type VideoStatus } from "@/lib/api";
 import { btnCls, Button, Card, Empty, ErrorBox, Notice, OfflineBox, PageHeader, StatusBadge } from "@/components/ui";
 import Icon from "@/components/Icon";
 import Mascot from "@/components/Mascot";
+import { PLATFORM_LABEL, PLATFORMS, useFormats } from "@/components/FormatPicker";
 
 const FILTERS: { label: string; statuses: VideoStatus[] }[] = [
   { label: "Đang dựng", statuses: ["producing", "rendering"] },
@@ -60,6 +61,7 @@ function VideoRow({ video }: { video: Video }) {
     onError: (e) => setMsg({ text: (e as Error).message, tone: "error" }),
   });
   const src = mediaUrl(video.output_path);
+  const format = useFormats().find((f) => f.id === (video.format ?? "tiktok"));
   const working = video.status === "producing" || video.status === "rendering";
 
   return (
@@ -82,8 +84,21 @@ function VideoRow({ video }: { video: Video }) {
         </div>
         <p className="text-[13px] text-muted">
           Video {video.id}, bản {video.current_revision}
-          {video.duration_sec ? `, ${Math.round(video.duration_sec)} giây` : ""}, cập nhật {fmtTime(video.updated_at)}
+          {video.duration_sec ? `, ${fmtLen(video.duration_sec)}` : ""}
+          {format ? `, ${format.label}` : ""}, cập nhật {fmtTime(video.updated_at)}
         </p>
+        {video.status === "scheduled" && video.scheduled_at && <p className="text-sm font-medium">Sẽ đăng lúc {fmtTime(video.scheduled_at)}</p>}
+        <ul className="space-y-0.5 text-sm">
+          {PLATFORMS.filter((p) => video.published?.[p]).map((p) => (
+            <li key={p}>
+              Đã lên {PLATFORM_LABEL[p]}
+              {video.published[p]?.url && (
+                <>: <a href={video.published[p]?.url ?? ""} target="_blank" rel="noreferrer" className="font-bold text-accent-strong underline">xem video</a></>
+              )}
+              {video.published[p]?.note && <span className="text-muted"> ({video.published[p]?.note})</span>}
+            </li>
+          ))}
+        </ul>
         {video.status === "failed" && video.error && <ErrorBox msg={video.error} />}
         {msg && <Notice msg={msg.text} tone={msg.tone} />}
       </div>
@@ -101,6 +116,16 @@ function VideoRow({ video }: { video: Video }) {
         {video.status === "failed" && (
           <Button icon="retry" onClick={() => act.mutate("retry")} disabled={act.isPending}>
             Thử lại
+          </Button>
+        )}
+        {video.status === "approved" && (
+          <Button onClick={() => act.mutate("publish")} disabled={act.isPending}>
+            Đăng ngay
+          </Button>
+        )}
+        {video.status === "scheduled" && (
+          <Button variant="secondary" onClick={() => act.mutate("unschedule")} disabled={act.isPending}>
+            Hủy lịch đăng
           </Button>
         )}
         {video.status === "rejected" && (

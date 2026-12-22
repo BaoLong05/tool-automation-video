@@ -21,6 +21,7 @@ const P = {
   menu: "M4 7h16M4 12h16M4 17h16",
   pencil: "M4 20l1-5L16 4l4 4L9 19zM14 6l4 4",
   bulb: "M9 18h6M10 21h4M8 14a6 6 0 1 1 8 0c-.7.7-1 1.300-1 2H9c0-.7-.3-1.300-1-2z",
+  clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3.5 2",
   save: "M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6",
 } as const;
 export type IconName = keyof typeof P;

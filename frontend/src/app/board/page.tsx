@@ -7,11 +7,12 @@ import {
   useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent,
 } from "@dnd-kit/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, mediaUrl, type Action, type Video, type VideoStatus } from "@/lib/api";
+import { api, fmtLen, fmtTime, mediaUrl, type Action, type Video, type VideoStatus } from "@/lib/api";
 import { btnCls, Button, Field, inputCls, OfflineBox, PageHeader, stageStyle } from "@/components/ui";
 import Icon from "@/components/Icon";
 import Mascot from "@/components/Mascot";
 import { useToast } from "@/components/Toast";
+import { PLATFORM_LABEL, PLATFORMS, useFormats } from "@/components/FormatPicker";
 import { viAccessibility } from "@/lib/dnd";
 
 type ColId = "idea" | "script" | "build" | "review" | "done";
@@ -29,7 +30,7 @@ function columnOf(v: Video): ColId | null {
   if (v.status === "scripting" || v.status === "script_ready") return "script";
   if (v.status === "producing" || v.status === "rendering") return "build";
   if (v.status === "review") return "review";
-  if (v.status === "failed") return v.failed_step === "produce" ? "build" : "script";
+  if (v.status === "failed") return v.failed_step === "publish" ? "done" : v.failed_step === "produce" ? "build" : "script";
   if (v.status === "rejected") return null;
   return "done";
 }
@@ -44,6 +45,7 @@ function moveFor(v: Video, to: ColId | "trash"): Move {
       : { action: "reject", label: "Thả để bỏ", next: "rejected" };
   const s = v.status;
   if (s === "scripting" || s === "producing" || s === "rendering") return { no: "Đang chạy, chờ xong rồi mới chuyển được." };
+  if (s === "publishing") return { no: "Video đang được đăng lên kênh." };
   if (s === "failed") return { no: "Video đang lỗi. Bấm “Thử lại” trên thẻ trước." };
   if (to === "script") {
     if (s === "suggested") return { action: "make", label: "Thả để AI viết kịch bản", next: "scripting" };
@@ -54,7 +56,7 @@ function moveFor(v: Video, to: ColId | "trash"): Move {
     if (s === "review" || s === "approved") return { action: "rebuild", label: "Thả để dựng lại", next: "producing" };
     if (s === "suggested") return { no: "Cần có kịch bản trước. Kéo vào cột Kịch bản." };
   }
-  if (to === "done" && s === "review") return { action: "approve", label: "Thả để duyệt", next: "approved" };
+  if (to === "done" && s === "review") return { action: "approve", label: "Thả để duyệt và đăng", next: "approved" };
   if (to === "done") return { no: "Cần dựng và xem video trước khi duyệt." };
   if (to === "review") return { no: "Video tự về cột này khi dựng xong." };
   return { no: "Không chuyển ngược về bước này được." };
@@ -184,7 +186,7 @@ export default function BoardPage() {
                 Yêu cầu sửa
               </Button>
               <Button icon="check" onClick={() => { run(playing, "done"); setPlaying(null); }}>
-                Duyệt video
+                Duyệt và đăng
               </Button>
             </div>
           )}
@@ -256,6 +258,7 @@ const WORKING: Partial<Record<VideoStatus, string>> = {
   scripting: "AI đang viết…",
   producing: "Đang tạo giọng và hình…",
   rendering: "Đang ghép video…",
+  publishing: "Đang đăng lên kênh…",
 };
 const NEXT: Partial<Record<VideoStatus, { to: ColId; label: string }>> = {
   suggested: { to: "script", label: "Viết kịch bản" },
@@ -268,6 +271,7 @@ function VideoCard({ v, onRun, onPlay, onRetry }: CardProps) {
   const working = WORKING[v.status];
   const next = NEXT[v.status];
   const name = v.title || v.trend_title;
+  const format = useFormats().find((f) => f.id === (v.format ?? "tiktok"));
   return (
     <article className="sign overflow-hidden rounded-xl bg-surface">
       {src && (
@@ -275,14 +279,27 @@ function VideoCard({ v, onRun, onPlay, onRetry }: CardProps) {
           <video src={`${src}#t=1`} muted playsInline preload="metadata" tabIndex={-1} className="pointer-events-none aspect-[4/3] w-full object-cover object-[50%_38%]" />
           <span className="absolute bottom-2 left-2 flex items-center gap-1 rounded-md bg-[#2b2d42] px-2 py-0.5 text-xs font-bold text-white group-hover:bg-black">
             <Icon name="play" size={12} />
-            {v.duration_sec ? `${Math.round(v.duration_sec)} giây` : "Xem"}
+            {v.duration_sec ? fmtLen(v.duration_sec) : "Xem"}
           </span>
         </button>
       )}
       <div className="space-y-2 p-3">
+        {format && <p className="text-xs font-medium text-muted">{format.label}{v.episode ? `, tập ${v.episode}` : ""}</p>}
         <h3 className="line-clamp-3 break-words text-[15px] font-bold leading-snug">{name}</h3>
         {v.status === "suggested" && v.idea && <p className="line-clamp-3 text-[13px] text-muted">{v.idea}</p>}
         {v.status === "failed" && <p className="line-clamp-4 break-words text-[13px] font-medium text-[color-mix(in_oklab,var(--s-fail)_70%,var(--mix-text))]">Lỗi: {v.error}</p>}
+        {v.status === "scheduled" && v.scheduled_at && <p className="text-[13px] font-medium">Sẽ đăng {fmtTime(v.scheduled_at)}</p>}
+        {v.status === "published" && (
+          <p className="flex flex-wrap gap-x-3 text-[13px]">
+            {PLATFORMS.filter((p) => v.published[p]).map((p) =>
+              v.published[p]?.url ? (
+                <a key={p} href={v.published[p]?.url ?? ""} target="_blank" rel="noreferrer" className="font-bold underline">{PLATFORM_LABEL[p]}</a>
+              ) : (
+                <span key={p}>{PLATFORM_LABEL[p]}: đã gửi</span>
+              ),
+            )}
+          </p>
+        )}
         {working && <p className="text-[13px] font-medium text-muted">{working}</p>}
         <div className="flex items-center gap-1">
           {next && (
