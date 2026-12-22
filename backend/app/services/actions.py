@@ -18,6 +18,7 @@ ALLOWED = {
     "retry": {"failed"},
     "approve": {"review"},
     "reject": set(VIDEO_STATUSES) - FINAL,
+    "restore": {"rejected"},
 }
 # Actions whose button/reply belongs to one script revision.
 REVISION_BOUND = {"rewrite", "edit", "build", "rebuild", "approve"}
@@ -85,8 +86,13 @@ def apply_action(session: Session, video_id: int, action: str, revision: int | N
         msg = f"🔁 Đang chạy lại video #{video.id}…"
     elif action == "approve":
         video.status = "approved"
-        msg = (f"✅ Đã duyệt video #{video.id}. Đăng tự động sẽ có ở giai đoạn 3; "
-               f"hiện bạn có thể tải video từ Telegram để đăng tay.")
+        msg = (f"✅ Đã duyệt video #{video.id}. "
+               f"Bạn tải video về (trên web hoặc Telegram) rồi đăng tay nhé.")
+    elif action == "restore":
+        has_video = video.output_path and (video.trend_source == "demo"
+                                           or f"/r{video.current_revision}/" in video.output_path)
+        video.status = "review" if has_video else "script_ready" if video.current_revision else "suggested"
+        msg = f"↩️ Đã lấy lại video #{video.id}."
     else:  # reject
         video.status = "rejected"
         msg = f"🗑 Đã bỏ video #{video.id}."

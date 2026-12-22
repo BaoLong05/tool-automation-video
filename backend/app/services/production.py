@@ -51,6 +51,8 @@ def run_produce_job(session: Session, video_id: int, revision: int | None = None
     video = session.get(Video, video_id)
     if video is None:
         raise ValueError(f"Không có video #{video_id}")
+    if video.status == "rejected":
+        return {"skipped": "video đã bị bỏ"}
     if revision and revision != video.current_revision:
         return {"skipped": f"bản {revision} đã cũ, bản mới nhất là {video.current_revision}"}
     script = current_script(session, video)
@@ -83,6 +85,9 @@ def run_produce_job(session: Session, video_id: int, revision: int | None = None
     if conf["image.provider"] == "comfyui":
         visuals.comfyui_free_memory(conf["image.comfyui_url"])
 
+    session.refresh(video)
+    if video.status == "rejected":  # dropped while voice and images were being made
+        return {"skipped": "video đã bị bỏ"}
     _set_status(session, video, "rendering")
     music_mode, music_file = pick_music(conf["render.music"])
     out = work / "final.mp4"
@@ -92,6 +97,8 @@ def run_produce_job(session: Session, video_id: int, revision: int | None = None
         warnings.append("Video lớn hơn 49 MB nên Telegram chỉ nhận được tin chữ; xem video trên web.")
 
     session.refresh(video)
+    if video.status == "rejected":
+        return {"skipped": "video đã bị bỏ"}
     video.title = video.title or script.title
     video.caption = video.caption or script.caption
     video.hashtags = video.hashtags or script.hashtags
