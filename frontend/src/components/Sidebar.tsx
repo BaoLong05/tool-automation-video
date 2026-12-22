@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import NotificationBell from "./NotificationBell";
 
 const NAV = [
   { href: "/", label: "Xu hướng", ready: true },
   { href: "/jobs", label: "Jobs", ready: true },
-  { href: "/topics", label: "Topic & kịch bản", ready: false },
-  { href: "/videos", label: "Video", ready: false },
-  { href: "/approval", label: "Hàng chờ duyệt", ready: false },
+  { href: "/topics", label: "Topic & kịch bản", ready: true },
+  { href: "/videos", label: "Video", ready: true },
+  { href: "/approval", label: "Hàng chờ duyệt", ready: true },
+  { href: "/settings", label: "Cài đặt AI & key", ready: true },
   { href: "/accounts", label: "Kênh kết nối", ready: false },
 ];
 
@@ -39,6 +41,9 @@ export default function Sidebar() {
           );
         })}
       </nav>
+      <div className="mt-6 border-t border-zinc-200 pt-3">
+        <NotificationBell />
+      </div>
     </aside>
   );
 }
