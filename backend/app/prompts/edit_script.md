@@ -10,6 +10,6 @@ Người duyệt yêu cầu sửa như sau:
 """{instruction}"""
 
 Hãy sửa kịch bản đúng theo yêu cầu, giữ nguyên những phần không bị yêu cầu đổi.
-Vẫn tuân thủ: 5–8 cảnh, tổng lời đọc 90–150 từ, "visual_prompt" bằng tiếng Anh (hoạt hình 2D phẳng, không người thật, không chữ trong hình), "visual_kind" là "image", "on_screen_text" 2–5 từ không emoji, "mood" thuộc happy|relaxed|shocked|bored|worried|wired|proud|shrug, không tục tĩu, không bịa đặt về người thật.
+Vẫn tuân thủ: tổng lời đọc {min_words}–{max_words} từ, "visual_prompt" bằng tiếng Anh (hoạt hình 2D phẳng, không người thật, không chữ trong hình), "visual_kind" là "image", "on_screen_text" 2–5 từ không emoji, "mood" thuộc happy|relaxed|shocked|bored|worried|wired|proud|shrug, không tục tĩu, không bịa đặt về người thật.
 
 Trả về DUY NHẤT toàn bộ kịch bản mới dạng JSON đúng schema cũ, không thêm chữ nào khác.
