@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:16
+    container_name: tav-postgres   # unique name, will not replace your other containers
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tav
+      POSTGRES_PASSWORD: tav
+      POSTGRES_DB: tav
+    ports:
+      - "127.0.0.1:${TAV_DB_PORT:-5434}:5432"   # port on your PC; change TAV_DB_PORT in .env if it is taken
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tav -d tav"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
