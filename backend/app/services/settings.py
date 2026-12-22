@@ -32,6 +32,12 @@ FIELDS: list[dict[str, Any]] = [
      "env": "LLM_API_TOKEN", "help": "Không cần với Ollama."},
     {"key": "content.base_url", "group": "content", "label": "Địa chỉ server (chỉ Ollama/tùy chỉnh)",
      "type": "text", "default": "", "help": "Ollama mặc định: http://localhost:11434"},
+    {"key": "content.topic_model", "group": "content", "label": "Model chọn chủ đề (nên dùng loại rẻ)",
+     "type": "text", "default": "",
+     "help": "Để trống = tự chọn model rẻ: claude-haiku-5-5 với Claude; nhà cung cấp khác dùng chung model ở trên."},
+    {"key": "content.suggest_every_hours", "group": "content", "label": "Tự gợi ý chủ đề mỗi … giờ",
+     "type": "number", "default": 12,
+     "help": "Mỗi lần gợi ý là một lần gọi AI. 0 = tắt, chỉ gợi ý khi bạn bấm nút hoặc gõ /suggest."},
     # ---- voice ----
     {"key": "tts.provider", "group": "voice", "label": "Giọng đọc", "type": "select", "default": "piper",
      "options": [["piper", "Piper - chạy trên máy (miễn phí)"], ["openai", "OpenAI TTS (trả phí)"]]},
@@ -205,6 +211,17 @@ def update(session: Session, values: dict[str, Any]) -> list[str]:
         changed.append(key)
     session.commit()
     return changed
+
+
+CHEAP_MODELS = {"anthropic": "claude-haiku-5-5"}
+
+
+def topic_model(session: Session) -> tuple[str, str | None, str | None]:
+    """Same provider and key as content_model, but a cheap model: picking topics is an easy task."""
+    full, key, base = content_model(session)
+    provider = full.split("/", 1)[0]
+    model = get(session, "content.topic_model") or CHEAP_MODELS.get(provider)
+    return (f"{provider}/{model}" if model else full), key, base
 
 
 def content_model(session: Session) -> tuple[str, str | None, str | None]:
