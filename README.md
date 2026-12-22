@@ -169,10 +169,10 @@ Số liệu nằm ở `backend/app/services/formats.py`. Video dài được vi�
 - Đăng lỗi thì không tự đăng lại, để tránh đăng trùng. Kiểm tra kênh rồi bấm **Thử lại**; kênh nào đã lên thì được bỏ qua.
 - Database cũ tự được thêm cột mới khi khởi động (`add_missing_columns` trong `db.py`).
 
-### Video demo (trước khi có giai đoạn 2)
+### Đưa video làm sẵn vào hàng chờ duyệt
 
 ```powershell
-python -m backend.app.demo_video --video data/demo/tom_lai_la_deadline.mp4 --script data/demo/script.json
+python -m backend.app.demo_video --video data/demo/meo_cam.mp4 --script data/demo/meo_cam.json --format youtube_long
 ```
 Bot đang chạy sẽ gửi video lên Telegram với nút **✅ Duyệt / 🗑 Bỏ**.
 
