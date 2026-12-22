@@ -136,7 +136,24 @@ Vào **Cài đặt AI & key** (http://localhost:3000/settings). Chọn nhà cung
 - **Hàng chờ duyệt:** xem video, sửa tiêu đề/caption/hashtag, **Duyệt / Dựng lại / Bỏ**, hoặc yêu cầu AI sửa nội dung.
 - **🔔 Thông báo** ở thanh bên.
 
-Worker phải chạy (`python -m backend.app.worker`) thì mới viết kịch bản và dựng video được. Đăng tự động lên YouTube/TikTok chưa có: hiện bấm **Duyệt** rồi tải video về đăng tay.
+Worker phải chạy (`python -m backend.app.worker`) thì mới viết kịch bản và dựng video được.
+
+## Module 4: Định dạng, đăng bài và lịch tự động
+
+| Loại video | Khung | Độ dài |
+|---|---|---|
+| TikTok | dọc 9:16 | 20–60 giây |
+| YouTube Shorts, Facebook Reels | dọc 9:16 | 20–45 giây, mặc định 30 |
+| YouTube dài, Facebook dài | ngang 16:9 | 5–20 phút, mặc định 8 |
+
+Số liệu nằm ở `backend/app/services/formats.py`. Video dài được viết theo dàn ý rồi từng phần; sai độ dài thì AI được yêu cầu viết lại một lần. Dựng mất gần bằng độ dài video.
+
+- **Kênh kết nối** (`/accounts`): hướng dẫn lấy mã và kết nối YouTube, Facebook Page, TikTok. Token lưu trong bảng `platform_accounts` trên máy.
+- **Tự động mỗi ngày** (`/autopilot`): số video/ngày, khung giờ, loại video, nội dung (xu hướng, chủ đề, phim nhiều tập), kênh đăng, chờ duyệt hoặc tự đăng. Worker phải chạy liên tục. Lịch tự tạm dừng khi tồn quá nhiều video chưa duyệt hoặc lỗi.
+- Telegram: `/auto` xem lịch, `/auto_on`, `/auto_off` bật, tắt tất cả.
+- Múi giờ của lịch: `TZ_NAME` trong `.env` (mặc định `Asia/Ho_Chi_Minh`).
+- Đăng lỗi thì không tự đăng lại, để tránh đăng trùng. Kiểm tra kênh rồi bấm **Thử lại**; kênh nào đã lên thì được bỏ qua.
+- Database cũ tự được thêm cột mới khi khởi động (`add_missing_columns` trong `db.py`).
 
 ### Video demo (trước khi có giai đoạn 2)
 
