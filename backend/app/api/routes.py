@@ -9,9 +9,12 @@ from sqlmodel import Session, select
 
 from trend_miner.collect import SOURCES
 
-from ..config import CRAWL_LIMIT, CRAWL_SOURCES, REGION
+from ..config import CRAWL_LIMIT, CRAWL_SOURCES, REGION, SUGGEST_TOPICS_N
 from ..db import get_session
-from ..models import Job, TrendSnapshot
+from ..models import Job, Notification, TrendSnapshot, Video, VideoRevision, utcnow
+from ..services.actions import ActionError, apply_action
+from ..services.notify import notify
+from ..services.scripts import Script, format_script
 from ..services.trends import history, latest_trends
 
 router = APIRouter(prefix="/api")
@@ -77,3 +80,101 @@ def get_job(job_id: int, session: Session = Depends(get_session)):
 @router.get("/sources")
 def list_sources():
     return {"sources": SOURCES, "default": CRAWL_SOURCES, "region": REGION}
+
+
+class SuggestRequest(BaseModel):
+    n: int = SUGGEST_TOPICS_N
+
+
+@router.post("/jobs/suggest", status_code=201)
+def create_suggest_job(req: SuggestRequest, session: Session = Depends(get_session)):
+    job = Job(type="suggest_topics", payload={"n": req.n, "manual": True})
+    session.add(job)
+    session.commit()
+    session.refresh(job)
+    return job
+
+
+# ---------- Videos ----------
+@router.get("/videos")
+def list_videos(status: Optional[str] = None, limit: int = 100, session: Session = Depends(get_session)):
+    q = select(Video)
+    if status:
+        q = q.where(Video.status.in_(status.split(",")))
+    return session.exec(q.order_by(Video.updated_at.desc()).limit(limit)).all()
+
+
+@router.get("/videos/{video_id}")
+def get_video(video_id: int, session: Session = Depends(get_session)):
+    video = session.get(Video, video_id)
+    if not video:
+        raise HTTPException(404, "Không tìm thấy video")
+    revs = session.exec(select(VideoRevision).where(VideoRevision.video_id == video_id)
+                        .order_by(VideoRevision.revision.desc())).all()
+    return {"video": video, "revisions": revs}
+
+
+class ActionRequest(BaseModel):
+    action: str
+    revision: Optional[int] = None
+    instruction: Optional[str] = None
+
+
+@router.post("/videos/{video_id}/actions")
+def video_action(video_id: int, req: ActionRequest, session: Session = Depends(get_session)):
+    try:
+        msg = apply_action(session, video_id, req.action, req.revision, req.instruction, source="web")
+    except ActionError as e:
+        raise HTTPException(409, str(e))
+    return {"ok": True, "message": msg}
+
+
+@router.patch("/videos/{video_id}/script")
+def edit_script(video_id: int, script: Script, session: Session = Depends(get_session)):
+    """Hand edit on the web: saved as a new revision, no AI call."""
+    video = session.get(Video, video_id)
+    if not video:
+        raise HTTPException(404, "Không tìm thấy video")
+    if video.status != "script_ready":
+        raise HTTPException(409, "Chỉ sửa tay được khi kịch bản đang chờ duyệt")
+    rev = video.current_revision + 1
+    session.add(VideoRevision(video_id=video_id, revision=rev, script=script.model_dump(),
+                              instruction="(sửa tay trên web)", source="web"))
+    video.current_revision = rev
+    video.title, video.caption, video.hashtags = script.title, script.caption, script.hashtags
+    video.updated_at = utcnow()
+    session.add(video)
+    notify(session, "script_ready", format_script(video, script, rev), video_id=video_id, revision=rev)
+    session.commit()
+    return {"ok": True, "revision": rev}
+
+
+# ---------- Notifications ----------
+@router.get("/notifications")
+def list_notifications(unread: bool = False, limit: int = 50, session: Session = Depends(get_session)):
+    q = select(Notification)
+    if unread:
+        q = q.where(Notification.read_at.is_(None))
+    items = session.exec(q.order_by(Notification.created_at.desc()).limit(limit)).all()
+    unread_count = session.exec(select(func.count()).select_from(Notification)
+                                .where(Notification.read_at.is_(None))).one()
+    return {"items": items, "unread": unread_count}
+
+
+class ReadRequest(BaseModel):
+    ids: Optional[list[int]] = None   # None = mark all as read
+
+
+@router.post("/notifications/read")
+def mark_read(req: ReadRequest, session: Session = Depends(get_session)):
+    q = select(Notification).where(Notification.read_at.is_(None))
+    if req.ids:
+        q = q.where(Notification.id.in_(req.ids))
+    now = utcnow()
+    n = 0
+    for item in session.exec(q):
+        item.read_at = now
+        session.add(item)
+        n += 1
+    session.commit()
+    return {"ok": True, "marked": n}

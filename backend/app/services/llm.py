@@ -1,0 +1,59 @@
+"""Ask an LLM (through LiteLLM) for JSON and validate it with a Pydantic model."""
+from __future__ import annotations
+
+import json
+import logging
+import re
+from pathlib import Path
+from typing import TypeVar
+
+from pydantic import BaseModel, ValidationError
+
+from ..config import LLM_API_TOKEN, LLM_PROVIDER
+
+log = logging.getLogger("llm")
+PROMPTS = Path(__file__).resolve().parents[1] / "prompts"
+M = TypeVar("M", bound=BaseModel)
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+def prompt(name: str, **values) -> str:
+    return (PROMPTS / f"{name}.md").read_text(encoding="utf-8").format(**values)
+
+
+def _complete(text: str, model: str) -> str:
+    import litellm  # imported lazily: slow to import, and tests replace this function
+
+    resp = litellm.completion(model=model, api_key=LLM_API_TOKEN or None, temperature=0.8,
+                              messages=[{"role": "user", "content": text}])
+    return resp.choices[0].message.content or ""
+
+
+def extract_json(text: str) -> dict:
+    """Take the JSON object out of a reply, also when it is wrapped in ``` fences or prose."""
+    text = text.strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.S)
+    if fence:
+        text = fence.group(1)
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("không thấy JSON trong câu trả lời")
+    return json.loads(text[start:end + 1])
+
+
+def ask_json(text: str, model_cls: type[M], model: str | None = None, attempts: int = 3) -> M:
+    model = model or LLM_PROVIDER
+    last = ""
+    for i in range(attempts):
+        raw = _complete(text if i == 0 else
+                        f"{text}\n\nLần trước bạn trả về JSON sai ({last}). Chỉ trả về JSON hợp lệ đúng schema.",
+                        model)
+        try:
+            return model_cls.model_validate(extract_json(raw))
+        except (ValueError, ValidationError) as e:
+            last = str(e).splitlines()[0][:200]
+            log.warning("LLM trả JSON sai (lần %s): %s", i + 1, last)
+    raise LLMError(f"AI trả về JSON sai sau {attempts} lần: {last}")
