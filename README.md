@@ -35,7 +35,7 @@ frontend/            Next.js + Tailwind + TanStack Query
 
 ### Chạy lần đầu
 
-Mở 4 terminal trong VS Code, tất cả đứng ở thư mục gốc dự án:
+Mở 5 terminal trong VS Code, tất cả đứng ở thư mục gốc dự án:
 
 ```powershell
 # 1) Database
@@ -50,7 +50,11 @@ uvicorn backend.app.main:app --reload --port 8000
 .\.venv\Scripts\Activate.ps1
 python -m backend.app.worker
 
-# 4) Frontend  (terminal 4)
+# 4) Bot Telegram  (terminal 4, xem mục "Bot Telegram" bên dưới)
+.\.venv\Scripts\Activate.ps1
+python -m backend.app.telegram_bot
+
+# 5) Frontend  (terminal 5)
 cd frontend
 npm install                                   # một lần
 copy .env.local.example .env.local
@@ -70,3 +74,43 @@ npm run dev
 | GET | `/api/trends/stats` | Số bản ghi và lần thu thập cuối theo nguồn |
 | POST | `/api/jobs/crawl` | Tạo job thu thập `{ "sources": ["google_trends"] }` |
 | GET | `/api/jobs`, `/api/jobs/{id}` | Danh sách / chi tiết job |
+| POST | `/api/jobs/suggest` | Gợi ý chủ đề ngay `{ "n": 5 }` |
+| GET | `/api/videos?status=` | Danh sách video |
+| GET | `/api/videos/{id}` | Chi tiết video + các bản kịch bản |
+| POST | `/api/videos/{id}/actions` | `{ "action": "make" \| "rewrite" \| "edit" \| "reject" \| "retry", "revision": 1, "instruction": "..." }` |
+| PATCH | `/api/videos/{id}/script` | Sửa tay kịch bản (tạo bản mới) |
+| GET | `/api/notifications?unread=true` | Thông báo + số chưa đọc |
+| POST | `/api/notifications/read` | Đánh dấu đã đọc `{ "ids": [1,2] }` hoặc `{}` = tất cả |
+
+## Module 2: Chủ đề → Kịch bản → Telegram (giai đoạn 1)
+
+Thiết kế: `docs/superpowers/specs/2026-12-21-video-pipeline-design.md` · Kế hoạch: `docs/superpowers/plans/2026-12-21-phase1-plan.md`
+
+Luồng: crawl xong → AI chọn chủ đề có thể làm hài (loại trend nhạy cảm) → bot nhắn từng chủ đề → bấm **Làm video này** → AI viết kịch bản → bot nhắn kịch bản → **reply bằng lời** để sửa, hoặc bấm **Viết lại / Bỏ**. Nút **Dựng video** sẽ hoạt động ở giai đoạn 2.
+
+Cần trong `.env`: `LLM_PROVIDER`, `LLM_API_TOKEN` (AI viết kịch bản), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (dãy số, lấy từ @userinfobot). Prompt nằm ở `backend/app/prompts/`, sửa thoải mái. Mô tả kênh (niche) lưu trong bảng `channels`.
+
+### Bot Telegram
+
+```powershell
+pip install -r backend\requirements.txt          # thêm litellm
+python -m backend.app.telegram_bot --ping          # gửi 1 tin nhắn thử rồi thoát
+python -m backend.app.telegram_bot                 # chạy bot (cần worker chạy song song)
+```
+
+Lệnh trong Telegram: `/trends`, `/status`, `/crawl`, `/suggest`, `/help`. Bot chỉ trả lời đúng `TELEGRAM_CHAT_ID`.
+Nếu log báo lỗi **409**: token đang được một chương trình khác dùng (hoặc bot có webhook), tắt chương trình đó trước.
+
+### Video demo (trước khi có giai đoạn 2)
+
+```powershell
+python -m backend.app.demo_video --video data/demo/tom_lai_la_deadline.mp4 --script data/demo/script.json
+```
+Bot đang chạy sẽ gửi video lên Telegram với nút **✅ Duyệt / 🗑 Bỏ**.
+
+### Test
+
+```powershell
+pip install pytest
+python -m pytest tests
+```
