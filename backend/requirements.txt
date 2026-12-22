@@ -6,3 +6,9 @@ apscheduler>=3.10,<4
 python-dotenv>=1.0
 requests>=2.31
 litellm>=1.50
+# video pipeline (phase 2)
+numpy>=1.26
+pillow>=10.3
+opencv-python-headless>=4.9
+imageio-ffmpeg>=0.5
+piper-tts>=1.3
