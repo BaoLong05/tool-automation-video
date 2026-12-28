@@ -1,4 +1,4 @@
-"""Ask an LLM (through LiteLLM) for JSON and validate it with a Pydantic model."""
+"""Ask an LLM (through LiteLLM, or Claude Code for a Claude plan) for JSON and validate it with a Pydantic model."""
 from __future__ import annotations
 
 import json
@@ -18,6 +18,10 @@ class LLMError(RuntimeError):
     pass
 
 
+class LLMLimitError(LLMError):
+    """The plan's usage limit is reached: worth trying again later, nothing is wrong."""
+
+
 def prompt(name: str, **values) -> str:
     return (PROMPTS / f"{name}.md").read_text(encoding="utf-8").format(**values)
 
@@ -26,9 +30,12 @@ ModelCfg = tuple  # (litellm model string, api key or None, api base or None)
 
 
 def _complete(text: str, cfg: ModelCfg) -> str:
+    model, key, base = cfg
+    if model.startswith("claude_code/"):
+        from . import claude_code
+        return claude_code.complete(text, model.split("/", 1)[1])
     import litellm  # imported lazily: slow to import, and tests replace this function
 
-    model, key, base = cfg
     try:
         # No temperature/top_p: current Claude models answer 400 when they are sent.
         # Claude thinks before answering, so leave room for that plus the JSON itself.

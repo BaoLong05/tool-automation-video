@@ -100,10 +100,13 @@ def test_api_settings_and_manual_video(session):
         assert m["hashtags"] == ["#meo", "#hop"]
 
 
-def test_claude_is_default_when_env_has_no_key(session, monkeypatch):
+def test_claude_plan_is_default_and_api_key_is_kept(session, monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "openai/gpt-4o-mini")  # what .env.example ships with
     monkeypatch.setenv("LLM_API_TOKEN", "")
     cfg.update(session, {"content.api_key": "sk-ant-test-0000"})
+    assert cfg.content_model(session) == ("claude_code/claude-sonnet-5-6", None, None)
+    assert cfg.topic_model(session) == ("claude_code/claude-haiku-5-5", None, None)
+    cfg.update(session, {"content.provider": "anthropic"})  # switching back needs no new key
     assert cfg.content_model(session) == ("anthropic/claude-sonnet-5-6", "sk-ant-test-0000", None)
 
 

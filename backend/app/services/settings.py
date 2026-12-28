@@ -19,8 +19,9 @@ PREFIX = "cfg:"
 FIELDS: list[dict[str, Any]] = [
     # ---- content (scripts) ----
     {"key": "content.provider", "group": "content", "label": "Nhà cung cấp AI viết content", "type": "select",
-     "default": "anthropic", "env": "LLM_PROVIDER:provider",
-     "options": [["anthropic", "Claude (Anthropic, trả phí)"],
+     "default": "claude_code", "env": "LLM_PROVIDER:provider",
+     "options": [["claude_code", "Claude - gói Pro/Max của bạn (qua Claude Code, không cần API key)"],
+                 ["anthropic", "Claude API (cần API key, trả theo lượng dùng)"],
                  ["gemini", "Google Gemini (có gói miễn phí)"], ["openai", "OpenAI"], ["groq", "Groq (có gói miễn phí)"],
                  ["openrouter", "OpenRouter"], ["ollama", "Ollama - chạy trên máy (miễn phí)"]]},
     {"key": "content.model", "group": "content", "label": "Tên model", "type": "text", "default": "",
@@ -29,7 +30,7 @@ FIELDS: list[dict[str, Any]] = [
              "gemini-2.5-flash, gpt-4o-mini, "
              "llama-3.3-70b-versatile, qwen2.5:7b (Ollama)."},
     {"key": "content.api_key", "group": "content", "label": "API key", "type": "secret", "default": "",
-     "env": "LLM_API_TOKEN", "help": "Không cần với Ollama."},
+     "env": "LLM_API_TOKEN", "help": "Không cần với Ollama và gói Claude Pro/Max."},
     {"key": "content.base_url", "group": "content", "label": "Địa chỉ server (chỉ Ollama/tùy chỉnh)",
      "type": "text", "default": "", "help": "Ollama mặc định: http://localhost:11434"},
     {"key": "content.topic_model", "group": "content", "label": "Model chọn chủ đề (nên dùng loại rẻ)",
@@ -170,6 +171,7 @@ GROUPS = [
 ]
 BY_KEY = {f["key"]: f for f in FIELDS}
 DEFAULT_MODELS = {"gemini": "gemini-2.5-flash", "openai": "gpt-4o-mini", "anthropic": "claude-sonnet-5-6",
+                  "claude_code": "claude-sonnet-5-6",
                   "groq": "llama-3.3-70b-versatile", "openrouter": "google/gemini-2.5-flash",
                   "ollama": "qwen2.5:7b"}
 
@@ -184,7 +186,7 @@ def _env(field: dict) -> Any:
         return None
     if part:  # "provider/model" split, e.g. LLM_PROVIDER=openai/gpt-4o-mini
         provider, _, model = raw.partition("/")
-        if provider != "ollama" and not os.getenv("LLM_API_TOKEN", "").strip().strip('"').strip("'"):
+        if provider not in ("ollama", "claude_code") and not os.getenv("LLM_API_TOKEN", "").strip().strip('"').strip("'"):
             return None  # untouched .env template (provider but no key): use the app's own default
         return provider if part == "provider" else (model or None)
     return raw
@@ -274,7 +276,7 @@ def update(session: Session, values: dict[str, Any]) -> list[str]:
     return changed
 
 
-CHEAP_MODELS = {"anthropic": "claude-haiku-5-5"}
+CHEAP_MODELS = {"anthropic": "claude-haiku-5-5", "claude_code": "claude-haiku-5-5"}
 
 
 def topic_model(session: Session) -> tuple[str, str | None, str | None]:
@@ -299,6 +301,8 @@ def content_model(session: Session) -> tuple[str, str | None, str | None]:
     if provider == "ollama":
         base = base or "http://localhost:11434"
         key = None
+    if provider == "claude_code":  # signed in through the CLI; a saved API key stays saved but is not used
+        key = base = None
     return f"{provider}/{model}", key, base
 
 

@@ -125,7 +125,7 @@ Vào **Cài đặt AI & key** (http://localhost:3000/settings). Chọn nhà cung
 
 | Phần | Miễn phí | Trả phí (cần API key) |
 |---|---|---|
-| Viết content | Gemini / Groq (gói free, cần key miễn phí), Ollama chạy trên máy | Claude (mặc định, model `claude-sonnet-5-6`), OpenAI, OpenRouter… |
+| Viết content | Gemini / Groq (gói free, cần key miễn phí), Ollama chạy trên máy | Gói Claude Pro/Max (mặc định, không cần key), Claude API, OpenAI, OpenRouter… |
 | Giọng đọc | Supertonic 3 chạy trên máy (10 giọng, tự tải ~130 MB lần đầu), VieNeu-TTS v3 (`pip install vieneu`, nên có GPU), Gemini TTS (gói free, cần key), Piper | Gemini TTS, ElevenLabs, Azure Speech, OpenAI TTS |
 | Hình minh họa | Linh vật hoạt hình vẽ sẵn (không cần GPU), ComfyUI trên máy | OpenAI Images, Replicate |
 | Clip video AI | (tắt) | Replicate (model text-to-video tùy chọn) |
@@ -133,6 +133,23 @@ Vào **Cài đặt AI & key** (http://localhost:3000/settings). Chọn nhà cung
 - **ComfyUI:** mở ComfyUI trước, nhập tên checkpoint (vd `dreamshaper_8.safetensors`). Muốn dùng workflow riêng: Export (API) trong ComfyUI rồi nhập đường dẫn file, dùng `%PROMPT%`, `%NEGATIVE%`, `%SEED%`, `%WIDTH%`, `%HEIGHT%`, `%CHECKPOINT%` làm chỗ điền.
 - **Nhạc nền:** bỏ file mp3/wav vào `data/music/` (nhạc bạn có quyền dùng), mỗi video chọn ngẫu nhiên một bài; không có thì dùng nhạc nhẹ tự tạo.
 - Video lưu ở `data/videos/{id}/r{bản}/final.mp4`, xem trên trang **Video** / **Hàng chờ duyệt**, hoặc nhận qua Telegram.
+
+### Dùng gói Claude Pro/Max (không cần API key)
+
+Tool gọi Claude Code đã đăng nhập trên máy bạn. Cài một lần trong PowerShell:
+
+```powershell
+irm https://claude.ai/install.ps1 | iex
+claude auth login          # mở terminal mới, đăng nhập bằng tài khoản có gói Pro
+```
+
+Khởi động lại backend và worker, vào **Cài đặt AI & key** → **AI viết content**, chọn **Claude - gói Pro/Max của bạn**, bấm **Lưu** rồi **Kiểm tra**.
+
+- Dùng chung hạn mức với lúc bạn chat Claude. Hết hạn mức thì tool báo Telegram một lần, tự thử lại mỗi 30 phút trong 24 giờ.
+- API key đã lưu vẫn được giữ. Muốn dùng lại thì chọn **Claude API** trong cùng ô đó.
+- Đăng nhập có thời hạn: xem bằng `claude auth status --text`, hết hạn thì chạy lại `claude auth login`.
+- Chỉ dành cho bạn tự dùng. Nếu bán hoặc cho người khác dùng tool, phải chuyển sang API key.
+- Nguồn trend `tiktok` (mặc định tắt) vẫn cần `LLM_API_TOKEN`.
 
 ### Tiết kiệm tiền AI
 

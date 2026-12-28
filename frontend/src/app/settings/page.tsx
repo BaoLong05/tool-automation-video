@@ -14,7 +14,7 @@ function visible(key: string, v: (k: string) => unknown): boolean {
   const tts = v("tts.provider");
   const image = v("image.provider");
   const clip = v("clip.provider");
-  if (key === "content.api_key") return content !== "ollama";
+  if (key === "content.api_key") return content !== "ollama" && content !== "claude_code";
   if (key === "content.base_url") return content === "ollama";
   if (key.startsWith("tts.") && key !== "tts.provider" && key !== "tts.speed") return key.startsWith(`tts.${tts}_`);
   if (key.startsWith("image.comfyui_")) return image === "comfyui";
@@ -27,7 +27,7 @@ function visible(key: string, v: (k: string) => unknown): boolean {
 
 const FREE_HINT: Record<string, string> = {
   content:
-    "Claude cần API key trả phí (platform.claude.com). Miễn phí: Gemini hoặc Groq (gói free), hoặc Ollama chạy trên máy.",
+    "Có gói Claude Pro/Max: chọn “gói Pro/Max của bạn”, không cần API key (cài Claude Code và đăng nhập một lần). Claude API cần key trả phí (platform.claude.com). Miễn phí: Gemini hoặc Groq (gói free), hoặc Ollama chạy trên máy.",
   voice: "Miễn phí: Supertonic (chạy trên máy nào cũng được), Gemini (gói free, diễn cảm nhất), VieNeu (nên có GPU). Bấm Nghe thử để so sánh.",
   image: "Miễn phí: linh vật vẽ sẵn, hoặc ComfyUI nếu bạn đã cài.",
   clip: "Tùy chọn trả phí. Để tắt nếu dùng bản miễn phí.",

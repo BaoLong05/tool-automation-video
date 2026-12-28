@@ -54,6 +54,7 @@ class Job(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow, sa_column=_ts(index=True, nullable=False))
     started_at: Optional[datetime] = Field(default=None, sa_column=_ts())
     finished_at: Optional[datetime] = Field(default=None, sa_column=_ts())
+    run_after: Optional[datetime] = Field(default=None, sa_column=_ts())  # queued, but not before this time
 
 
 # ---------- Phase 1: topics, scripts, notifications ----------
