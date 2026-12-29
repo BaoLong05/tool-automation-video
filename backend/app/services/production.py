@@ -9,7 +9,7 @@ from pathlib import Path
 from sqlmodel import Session
 
 from ..config import ROOT
-from ..media import tts, visuals
+from ..media import direction, tts, visuals
 from ..media.renderer import Canvas, RenderOptions, SceneInput, make_preview, render
 from ..models import Video, utcnow
 from . import formats
@@ -21,6 +21,7 @@ log = logging.getLogger("production")
 MEDIA_DIR = ROOT / "data" / "videos"
 MUSIC_DIR = ROOT / "data" / "music"
 TELEGRAM_LIMIT = 49 * 1024 * 1024
+MUSIC_FOR = {"drama": "tense", "suspense": "mystery", "funny": "funny"}  # when the script does not choose
 
 
 def resolved_conf(session: Session) -> dict:
@@ -75,13 +76,16 @@ def run_produce_job(session: Session, video_id: int, revision: int | None = None
     canvas = Canvas(fmt.width, fmt.height)
     scenes = list(script.scenes)
     # Long videos: neighbouring scenes share a picture so a 20 minute video does not cost 100 images.
-    ai_images = conf["image.provider"] != "builtin"
+    ai_images = conf["image.provider"] not in ("builtin", "cartoon")
     limit = max(1, int(conf["image.max_per_video"] or 1))
     group = max(1, -(-len(scenes) // limit)) if ai_images else 1
     shared: dict | None = None
     max_clips = int(conf["clip.max_scenes"] or 0) if conf["clip.provider"] == "replicate" else 0
     warnings: list[str] = []
     inputs: list[SceneInput] = []
+    acted = conf["image.provider"] != "builtin"  # directed camera, effects and sounds; also for AI pictures
+    stages, looks = direction.direct([sc.model_dump() for sc in scenes], [m.model_dump() for m in script.cast],
+                                     conf["render.mascot_color"] or "") if acted else ([None] * len(scenes), {})
     for i, sc in enumerate(scenes):
         text = sc.narration
         if i == 0 and script.hook and script.hook not in text:
@@ -97,9 +101,10 @@ def run_produce_job(session: Session, video_id: int, revision: int | None = None
             shared = vis if vis["kind"] == "image" else None
         if vis["warning"]:
             warnings.append(vis["warning"])
-        inputs.append(SceneInput(narration=tts.clean(text), audio=wav, kind=vis["kind"],
+        inputs.append(SceneInput(narration=tts.clean(text), audio=wav,
+                                 kind="stage" if acted and vis["kind"] == "builtin" else vis["kind"],
                                  visual=Path(vis["path"]) if vis["path"] else None,
-                                 on_screen_text=sc.on_screen_text or "", mood=sc.mood))
+                                 on_screen_text=sc.on_screen_text or "", mood=sc.mood, stage=stages[i]))
     if conf["image.provider"] == "comfyui":
         visuals.comfyui_free_memory(conf["image.comfyui_url"])
 
@@ -110,7 +115,8 @@ def run_produce_job(session: Session, video_id: int, revision: int | None = None
     music_mode, music_file = pick_music(conf["render.music"])
     out = work / "final.mp4"
     duration = render(inputs, out, RenderOptions(mascot_color=conf["render.mascot_color"] or "#ff9f45",
-                                                 music=music_mode, music_file=music_file, seed=video.id or 0, canvas=canvas))
+                                                 music=music_mode, music_file=music_file, seed=video.id or 0, canvas=canvas,
+                                                 looks=looks, music_style=(script.music or MUSIC_FOR[conf["content.tone"]]) if acted else ""))
     preview = out
     if out.stat().st_size > TELEGRAM_LIMIT:
         preview = make_preview(out, work / "preview.mp4", duration)

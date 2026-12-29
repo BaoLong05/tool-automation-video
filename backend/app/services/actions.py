@@ -89,10 +89,12 @@ def apply_action(session: Session, video_id: int, action: str, revision: int | N
     instruction = (instruction or "").strip() or None
     if action == "make":
         enqueue(session, video, "script", instruction=instruction, source=source)
-        msg = f"✍️ Đang viết kịch bản cho video #{video.id}…"
+        msg = (f"🎬 Đang chỉ đạo hình cho kịch bản của bạn (video #{video.id}), lời đọc giữ nguyên…" if video.trend_source == "import"
+               else f"✍️ Đang viết kịch bản cho video #{video.id}…")
     elif action == "rewrite":
         enqueue(session, video, "script", instruction=instruction or DEFAULT_REWRITE, source=source)
-        msg = f"🔄 Đang viết lại kịch bản video #{video.id}…"
+        msg = (f"🔄 Đang chỉ đạo lại hình cho video #{video.id}, lời đọc giữ nguyên…" if video.trend_source == "import" and not instruction
+               else f"🔄 Đang viết lại kịch bản video #{video.id}…")
     elif action == "edit":
         if not instruction:
             raise ActionError("Bạn chưa ghi cần sửa gì.")

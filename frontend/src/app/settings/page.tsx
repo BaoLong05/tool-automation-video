@@ -14,22 +14,22 @@ function visible(key: string, v: (k: string) => unknown): boolean {
   const tts = v("tts.provider");
   const image = v("image.provider");
   const clip = v("clip.provider");
-  if (key === "content.api_key") return content !== "ollama";
+  if (key === "content.api_key") return content !== "ollama" && content !== "claude_code";
   if (key === "content.base_url") return content === "ollama";
-  if (key.startsWith("tts.") && key !== "tts.provider" && key !== "tts.speed") return key.startsWith(`tts.${tts}_`);
+  if (key.startsWith("tts.") && key !== "tts.provider" && key !== "tts.speed" && key !== "tts.character") return key.startsWith(`tts.${tts}_`);
   if (key.startsWith("image.comfyui_")) return image === "comfyui";
   if (key.startsWith("image.openai_")) return image === "openai";
   if (key.startsWith("image.replicate_")) return image === "replicate";
-  if (key === "image.style" || key === "image.max_per_video") return image !== "builtin";
+  if (key === "image.style" || key === "image.max_per_video") return image !== "builtin" && image !== "cartoon";
   if (key.startsWith("clip.") && key !== "clip.provider") return clip !== "none";
   return true;
 }
 
 const FREE_HINT: Record<string, string> = {
   content:
-    "Claude cần API key trả phí (platform.claude.com). Miễn phí: Gemini hoặc Groq (gói free), hoặc Ollama chạy trên máy.",
-  voice: "Miễn phí: Supertonic (chạy trên máy nào cũng được), Gemini (gói free, diễn cảm nhất), VieNeu (nên có GPU). Bấm Nghe thử để so sánh.",
-  image: "Miễn phí: linh vật vẽ sẵn, hoặc ComfyUI nếu bạn đã cài.",
+    "Có gói Claude Pro/Max: chọn “gói Pro/Max của bạn”, không cần API key (cài Claude Code và đăng nhập một lần). Claude API cần key trả phí (platform.claude.com). Miễn phí: Gemini hoặc Groq (gói free), hoặc Ollama chạy trên máy.",
+  voice: "Chọn giọng, rồi chọn Chất giọng để biến tấu. Miễn phí: Supertonic (chạy trên máy nào cũng được), Gemini (gói free, diễn cảm nhất), VieNeu (nên có GPU). Bấm Nghe thử để so sánh.",
+  image: "Miễn phí: phim hoạt hình kịch tính vẽ ngay trên máy, hoặc ComfyUI nếu bạn đã cài.",
   clip: "Tùy chọn trả phí. Để tắt nếu dùng bản miễn phí.",
 };
 

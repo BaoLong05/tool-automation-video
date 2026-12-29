@@ -19,13 +19,14 @@ import traceback
 from datetime import timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
-from sqlmodel import Session, select
+from sqlmodel import Session, or_, select
 
 from .config import (AUTO_SUGGEST_AFTER_CRAWL, CRAWL_INTERVAL_HOURS, CRAWL_LIMIT, CRAWL_SOURCES,
                      REGION, SUGGEST_TOPICS_N, WORKER_POLL_SECONDS)
 from .db import engine, init_db
 from .models import Job, Video, utcnow
 from .services.crawl import run_crawl
+from .services.llm import LLMLimitError
 from .services import settings as cfg
 from .services.notify import notify
 from .services.actions import enqueue
@@ -38,6 +39,8 @@ from .services.topics import suggest_topics
 log = logging.getLogger("worker")
 LANE_TYPES = {"gpu": ["produce"], "publish": ["publish"]}  # everything else runs in "light"
 LANES = ["light", "gpu", "publish"]
+LIMIT_WAIT = timedelta(minutes=30)     # Claude plan used up: try again this often...
+LIMIT_GIVE_UP = timedelta(hours=24)    # ...for this long, then report the job as failed
 
 
 def _enqueue_once(job_type: str, payload: dict) -> Job | None:
@@ -92,6 +95,7 @@ def claim_next_job(lane: str) -> int | None:
         q = select(Job).where(Job.status == "queued")
         special = [t for types in LANE_TYPES.values() for t in types]
         q = q.where(Job.type.in_(LANE_TYPES[lane]) if lane in LANE_TYPES else Job.type.not_in(special))
+        q = q.where(or_(Job.run_after.is_(None), Job.run_after <= utcnow()))
         job = s.exec(q.order_by(Job.created_at).limit(1).with_for_update(skip_locked=True)).first()
         if not job:
             return None
@@ -150,15 +154,37 @@ def _record_failure(s: Session, job: Job, err: str) -> None:
         notify(s, "job_failed", f"⚠️ Job #{job.id} ({job.type}) lỗi:\n{err[:500]}", job_id=job.id)
 
 
+def _wait_for_limit(s: Session, job: Job, err: str) -> bool:
+    """Put the job back in the queue for later. False when it has already waited too long."""
+    now = utcnow()
+    since = (job.payload or {}).get("limit_since") or now.timestamp()
+    if now.timestamp() - since >= LIMIT_GIVE_UP.total_seconds():
+        return False
+    others = s.exec(select(Job.id).where(Job.status == "queued", Job.run_after.is_not(None))).first()
+    if others is None and "limit_since" not in (job.payload or {}):  # one message, not one per job or per try
+        notify(s, "info", f"⏳ {err}\nTool tự thử lại mỗi {LIMIT_WAIT.seconds // 60} phút, bạn không cần làm gì.",
+               job_id=job.id)
+    job.payload = {**(job.payload or {}), "limit_since": since}
+    job.status, job.started_at, job.error, job.run_after = "queued", None, err, now + LIMIT_WAIT
+    s.add(job)
+    s.commit()
+    return True
+
+
 def run_job(job_id: int) -> None:
     with Session(engine) as s:
         job = s.get(Job, job_id)
         log.info("Chạy job #%s (%s)", job.id, job.type)
         try:
             _execute(s, job)
+            if job.run_after is not None and job.status == "done":
+                job.error = None  # the "waiting for the limit" note
         except Exception as e:
             s.rollback()
             job = s.get(Job, job_id)
+            if isinstance(e, LLMLimitError) and _wait_for_limit(s, job, str(e)):
+                log.info("Job #%s chờ hạn mức: %s", job_id, e)
+                return
             _record_failure(s, job, f"{type(e).__name__}: {e}")
             log.error(traceback.format_exc())
         job.finished_at = utcnow()

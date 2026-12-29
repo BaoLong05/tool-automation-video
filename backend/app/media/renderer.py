@@ -18,6 +18,10 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from . import sound
+from .direction import Stage
+from .stage import ScenePlayer, transition, voice_envelope
+from .toon import Look
 from .tts import read_wav, write_wav
 
 log = logging.getLogger("renderer")
@@ -58,10 +62,11 @@ VERTICAL = Canvas()
 class SceneInput:
     narration: str
     audio: Path
-    kind: str = "builtin"            # builtin | image | clip
+    kind: str = "builtin"            # builtin | stage | image | clip
     visual: Path | None = None
     on_screen_text: str = ""
     mood: str = "happy"
+    stage: Stage | None = None       # directions for the drama cartoon; photos use its camera and effects
 
 
 @dataclass
@@ -73,6 +78,8 @@ class RenderOptions:
     canvas: Canvas = VERTICAL
     crf: int = 22
     preset: str = "veryfast"
+    looks: dict[str, Look] = field(default_factory=dict)  # cast of the drama cartoon
+    music_style: str = ""            # tense | epic | mystery | sad | funny; empty = the light old tune
     extra: dict = field(default_factory=dict)
 
 
@@ -336,7 +343,7 @@ def subtitle_card(words: list[str], idxs: list[int], hi: int, W: int = 1080) -> 
 
 
 # ---------------- audio ----------------
-def build_audio(scenes: list[SceneInput], out: Path, music: str) -> tuple[list[float], float]:
+def load_voices(scenes: list[SceneInput]) -> tuple[list[np.ndarray], int]:
     pcm_list, sr = [], None
     for sc in scenes:
         pcm, s = read_wav(sc.audio)
@@ -346,16 +353,33 @@ def build_audio(scenes: list[SceneInput], out: Path, music: str) -> tuple[list[f
             n = int(len(pcm) * sr / s)
             pcm = np.interp(np.linspace(0, len(pcm) - 1, n), np.arange(len(pcm)), pcm).astype(np.int16)
         pcm_list.append(pcm)
+    return pcm_list, sr
+
+
+def build_audio(pcm_list: list[np.ndarray], sr: int, out: Path, music: str, style: str = "",
+                events: list[tuple[float, str, float]] = ()) -> tuple[list[float], float]:
+    """Voice + effects at their moments + music. `events` are (second in the video, sound, volume)."""
     durs = [len(p) / sr for p in pcm_list]
     voice = np.concatenate(pcm_list).astype(np.float32) / 32768
     mix = voice.copy()
+    level = float(np.sqrt(np.mean(voice ** 2))) + 1e-4  # effects and music are set against how loud the voice is
     t0 = 0
-    for p in pcm_list:  # soft "pop" at each cut
+    ready: dict[str, np.ndarray] = {}
+    for at, name, vol in events:
+        if name not in ready:
+            ready[name] = sound.sfx(name, sr).astype(np.float32)
+        i = max(0, int(at * sr))
+        w = ready[name][:max(0, len(mix) - i)]
+        mix[i:i + len(w)] += 5.0 * level * vol * w
+    for p in pcm_list if not events else []:  # soft "pop" at each cut
         n = int(sr * 0.08)
         tt = np.arange(n) / sr
         mix[t0:t0 + n] += 0.2 * np.sin(2 * np.pi * (600 + 900 * tt / 0.08) * tt) * np.exp(-tt * 40)
         t0 += len(p)
-    if music == "synth":
+    if music == "synth" and style:
+        bed = sound.music(style, len(mix) / sr + 0.01, sr)[:len(mix)]
+        mix += bed * (0.21 * level / (float(np.sqrt(np.mean(bed ** 2))) + 1e-6))
+    elif music == "synth":
         notes = np.array([261.63, 329.63, 392.0, 523.25, 392.0, 329.63])
         tt = np.arange(int(sr * 0.25 * len(notes))) / sr  # one bar, repeated: cheap even for 20 minutes
         freq = notes[(tt / 0.25).astype(int) % len(notes)]
@@ -363,6 +387,10 @@ def build_audio(scenes: list[SceneInput], out: Path, music: str) -> tuple[list[f
         note_t = tt % 0.25
         bar = 0.04 * env * (np.sin(2 * np.pi * freq * note_t) + 0.4 * np.sin(4 * np.pi * freq * note_t))
         mix += np.resize(bar.astype(np.float32), len(mix))
+    if events:  # phone loudness: lift a quiet voice, and round off peaks instead of clipping them
+        mix *= min(2.5, max(1.0, 0.13 / level))
+        big = np.abs(mix) > 0.7
+        mix[big] = np.sign(mix[big]) * (0.7 + 0.27 * np.tanh((np.abs(mix[big]) - 0.7) / 0.27))
     write_wav(out, (np.clip(mix, -1, 1) * 32767).astype(np.int16), sr)
     return durs, sum(durs)
 
@@ -383,13 +411,38 @@ def load_clip_frames(path: Path, c: Canvas, max_frames: int = 30 * 12) -> tuple[
     return frames, fps
 
 
+def _player(sc: SceneInput, idx: int, count: int, pcm: np.ndarray, sr: int, dur: float, opts: RenderOptions) -> ScenePlayer | None:
+    """The drama cartoon (or a photo filmed the same way) for one scene; None = the older simple pictures."""
+    if sc.stage is None or sc.kind not in ("stage", "image"):
+        return None
+    voice = voice_envelope(pcm, sr)
+    _, times, groups = word_times(sc.narration, max(dur - 0.4, 0.5))
+    words = nfc(sc.narration).split()
+    pauses = []
+    for g in groups:
+        if words[g[-1]][-1] in ".?!…:,;":  # move the estimated pause to the quietest moment around it
+            at = int((times[g[-1]][1] + 0.1) * FPS)
+            lo, hi = max(0, at - 9), min(len(voice), at + 10)
+            pauses.append((lo + int(np.argmin(voice[lo:hi]))) / FPS if hi > lo else at / FPS)
+    c = opts.canvas
+    return ScenePlayer(sc.stage, opts.looks, c.w, c.h, dur, text=nfc(sc.on_screen_text), pauses=sorted(pauses), voice=voice,
+                       idx=idx, seed=opts.seed, font_file=str(FONT_DIR / "FiraSans-Black.ttf"),
+                       image=sc.visual if sc.kind == "image" else None)
+
+
 def render(scenes: list[SceneInput], out: Path, opts: RenderOptions, on_progress=None) -> float:
     c = opts.canvas
     W, H = c.w, c.h
     out.parent.mkdir(parents=True, exist_ok=True)
     audio_path = out.with_name("audio.wav")
     music_mode = "synth" if opts.music == "synth" else "none"
-    durs, total = build_audio(scenes, audio_path, music_mode)
+    voices, sr = load_voices(scenes)
+    durs = [len(p) / sr for p in voices]
+    starts = np.cumsum([0.0] + durs)
+    players = [_player(sc, si, len(scenes), voices[si], sr, durs[si], opts) for si, sc in enumerate(scenes)]
+    events = [(starts[si] + at, name, vol) for si, p in enumerate(players) if p for at, name, vol in p.sounds]
+    durs, total = build_audio(voices, sr, audio_path, music_mode, opts.music_style, events)
+    del voices
     cmd = [ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}",
            "-r", str(FPS), "-i", "-", "-i", str(audio_path)]
     if opts.music == "file" and opts.music_file:
@@ -399,19 +452,21 @@ def render(scenes: list[SceneInput], out: Path, opts: RenderOptions, on_progress
     cmd += ["-c:v", "libx264", "-preset", opts.preset, "-crf", str(opts.crf), "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", str(out)]
     ff = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    starts = np.cumsum([0.0] + durs)
     prev_last = None
     try:
         for si, sc in enumerate(scenes):
             n = int(round(starts[si + 1] * FPS)) - int(round(starts[si] * FPS))
             clip_frames, clip_fps, layer, banner = None, 24.0, None, None
-            if sc.kind == "clip" and sc.visual:
+            player, players[si] = players[si], None  # free each background once its scene is done
+            if player is not None:
+                player.open()
+            elif sc.kind == "clip" and sc.visual:
                 clip_frames, clip_fps = load_clip_frames(sc.visual, c)
             elif sc.kind == "image" and sc.visual:
                 layer = cover(cv2.imdecode(np.fromfile(str(sc.visual), np.uint8), cv2.IMREAD_COLOR), W, H)
             else:
                 layer = builtin_scene(si, sc.on_screen_text, sc.mood, opts.mascot_color, opts.seed, c)
-            photo = sc.kind in ("image", "clip")
+            photo = player is None and sc.kind in ("image", "clip")
             if photo and sc.on_screen_text:
                 banner = rgba_text_card(sc.on_screen_text, W)
             words, times, groups = word_times(sc.narration, max(durs[si] - 0.4, 0.5), 7 if c.wide else 4)
@@ -419,7 +474,9 @@ def render(scenes: list[SceneInput], out: Path, opts: RenderOptions, on_progress
             last = None
             for k in range(n):
                 t = k / FPS
-                if clip_frames is not None:
+                if player is not None:
+                    frame = player.frame(k)
+                elif clip_frames is not None:
                     frame = clip_frames[int(t * clip_fps) % len(clip_frames)].copy()
                 else:
                     z = 1.02 + 0.06 * (k / max(n - 1, 1))
@@ -446,7 +503,10 @@ def render(scenes: list[SceneInput], out: Path, opts: RenderOptions, on_progress
                     if (g, hi) not in cache:
                         cache[(g, hi)] = subtitle_card(words, groups[g], hi, W)
                     over(frame, cache[(g, hi)], c.subtitle_y)
-                if prev_last is not None and k < 6:
+                if player is not None:
+                    if prev_last is not None:
+                        frame = transition(prev_last, frame, k, player.entry)
+                elif prev_last is not None and k < 6:
                     frame = cv2.addWeighted(prev_last, 1 - (k + 1) / 7, frame, (k + 1) / 7, 0)
                 ff.stdin.write(frame.tobytes())
                 last = frame

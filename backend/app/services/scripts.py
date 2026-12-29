@@ -7,6 +7,8 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 from sqlmodel import Session, select
 
+from ..media import direction
+from ..media.direction import CastMember, Stage
 from ..models import Autopilot, Channel, TrendSnapshot, Video, VideoRevision, utcnow
 from . import formats, llm
 from . import settings as cfg
@@ -14,7 +16,28 @@ from .channels import default_channel
 from .notify import notify
 
 
-MOODS = ["happy", "relaxed", "shocked", "bored", "worried", "wired", "proud", "shrug"]
+MOODS = ["happy", "relaxed", "shocked", "bored", "worried", "wired", "proud", "shrug",
+         "angry", "sad", "cry", "love", "evil", "laugh"]
+
+
+TONES = {
+    "drama": """- Giọng KỊCH TÍNH như phim ngắn viral, vẫn có duyên:
+  + Câu đầu ném người xem vào giữa xung đột hoặc một câu gây sốc, không chào, không dẫn dắt.
+  + Có nhân vật MUỐN gì đó, có kẻ hoặc chuyện CẢN TRỞ, có cái giá phải trả. Kể bằng hành động cụ thể, không bình luận chung chung.
+  + Mỗi cảnh căng hơn cảnh trước và kết thúc bằng một câu hỏi bỏ lửng khiến người ta phải xem tiếp.
+  + Khoảng 2/3 video có cú lật bất ngờ nhưng hợp lý; cảnh cuối là đòn chốt.
+  + Câu ngắn, 4–12 từ, động từ mạnh. Xen lời thoại trực tiếp của nhân vật.""",
+    "suspense": """- Giọng HỒI HỘP, BÍ ẨN: mở bằng một chi tiết lạ, hé lộ từng manh mối, mỗi cảnh thêm một nghi vấn, gần cuối lật ngược điều người xem đang tin.
+  + Câu ngắn, có khoảng lặng, tả âm thanh và bóng tối. Không máu me.""",
+    "funny": "- Đơn giản hóa, dí dỏm, gần gũi, có punchline hoặc twist ở cuối. Diễn hình phóng đại cho buồn cười.",
+}
+
+
+def clean_cast(v) -> list:
+    """Keep the usable cast members (a dict with an id, or an already checked one), at most six."""
+    v = v if isinstance(v, list) else []
+    return [c for c in v if isinstance(c, CastMember) or (isinstance(c, dict) and str(c.get("id") or "").strip()
+                                                          and len(str(c["id"])) <= 40)][:6]
 
 
 class Scene(BaseModel):
@@ -24,6 +47,12 @@ class Scene(BaseModel):
     visual_kind: Literal["image", "video"] = "image"
     on_screen_text: Optional[str] = None
     mood: str = "happy"   # mascot expression for the built-in visuals
+    stage: Optional[Stage] = None  # directions for the drama cartoon
+
+    @field_validator("stage", mode="before")
+    @classmethod
+    def _stage(cls, v):
+        return v if isinstance(v, (dict, Stage)) else None  # a bad direction must not cost a whole script
 
     @field_validator("mood")
     @classmethod
@@ -39,6 +68,18 @@ class Script(BaseModel):
     scenes: list[Scene] = Field(min_length=3, max_length=200)
     cta: str = ""
     summary: str = ""
+    cast: list[CastMember] = Field(default_factory=list)
+    music: str = ""
+
+    @field_validator("cast", mode="before")
+    @classmethod
+    def _cast(cls, v):
+        return clean_cast(v)
+
+    @field_validator("music", mode="before")
+    @classmethod
+    def _music(cls, v):
+        return v if v in direction.MUSIC else ""
 
     @field_validator("scenes")
     @classmethod
@@ -76,11 +117,57 @@ class Outline(BaseModel):
     cta: str = ""
     summary: str = ""
     characters: str = ""
+    cast: list[CastMember] = Field(default_factory=list)
+    music: str = ""
     chapters: list[OutlineChapter] = Field(min_length=2, max_length=24)
+
+    @field_validator("cast", mode="before")
+    @classmethod
+    def _cast(cls, v):
+        return clean_cast(v)
+
+    @field_validator("music", mode="before")
+    @classmethod
+    def _music(cls, v):
+        return str(v or "")
 
 
 class Chapter(BaseModel):
     scenes: list[Scene] = Field(min_length=1, max_length=40)
+
+
+class SceneDirection(BaseModel):
+    n: int
+    on_screen_text: Optional[str] = None
+    mood: str = "happy"
+    visual_prompt: str = ""
+    stage: Optional[Stage] = None
+
+    @field_validator("stage", mode="before")
+    @classmethod
+    def _stage(cls, v):
+        return v if isinstance(v, (dict, Stage)) else None
+
+    @field_validator("mood", "visual_prompt", mode="before")
+    @classmethod
+    def _text(cls, v):
+        return str(v or "")
+
+
+class Directions(BaseModel):
+    cast: list[CastMember] = Field(default_factory=list)
+    music: str = ""
+    scenes: list[SceneDirection] = Field(min_length=1)
+
+    @field_validator("cast", mode="before")
+    @classmethod
+    def _cast(cls, v):
+        return clean_cast(v)
+
+    @field_validator("music", mode="before")
+    @classmethod
+    def _music(cls, v):
+        return str(v or "")
 
 
 class InsertScene(BaseModel):
@@ -176,6 +263,7 @@ def write_long(base: dict, conf, seconds: int, words: int) -> Script:
     chapters = outline.chapters
     per = words / len(chapters)
     plan = "\n".join(f"{i}. {c.title}: {'; '.join(c.points)}" for i, c in enumerate(chapters, 1))
+    cast = json.dumps([m.model_dump() for m in outline.cast], ensure_ascii=False) if outline.cast else "(tự đặt id ngắn, dùng nhất quán)"
     scenes: list[Scene] = []
     for i, c in enumerate(chapters, 1):
         lo, hi = round(per * 0.92), round(per * 1.08)
@@ -186,11 +274,12 @@ def write_long(base: dict, conf, seconds: int, words: int) -> Script:
                           outline=plan, characters=outline.characters or "(không có)",
                           previous=scenes[-1].narration if scenes else "(chưa có gì)",
                           chapter=f"{c.title}: {'; '.join(c.points)}", scenes=max(4, round(per / 38)),
-                          min_words=lo, max_words=hi, position=where)
+                          min_words=lo, max_words=hi, position=where, cast=cast,
+                          **{k: base[k] for k in ("tone", "directing", "moods", "stage_json")})
         scenes += _ask_in_range(text, Chapter, conf, lambda r: _words(r.scenes), lo, hi).scenes
     first = scenes[0].narration.split(".")[0].strip() or outline.hook
     return Script(title=outline.title, caption=outline.caption, hashtags=outline.hashtags, hook=first,
-                  scenes=scenes, cta="", summary=outline.summary)
+                  scenes=scenes, cta="", summary=outline.summary, cast=outline.cast, music=outline.music)
 
 
 def apply_patch(script: Script, patch: ScriptPatch) -> Script:
@@ -210,6 +299,42 @@ def apply_patch(script: Script, patch: ScriptPatch) -> Script:
     return Script.model_validate(data)
 
 
+DIRECT_BATCH = 14  # scenes directed per AI call
+
+
+def direct_script(script: Script, conf, rules: dict) -> Script:
+    """Stage a script that is already written. Only pictures are added: the words are copied, never sent back by the AI."""
+    story = "\n".join(f"{s.n}. {s.narration}" for s in script.scenes)
+    cast: list[CastMember] = []
+    music, scenes = "", []
+    for i in range(0, len(script.scenes), DIRECT_BATCH):
+        part = script.scenes[i:i + DIRECT_BATCH]
+        task = ("Dàn diễn viên đã chọn, chép lại y nguyên và chỉ dùng các id này: "
+                + json.dumps([m.model_dump() for m in cast], ensure_ascii=False) if cast else
+                "Hãy chọn dàn diễn viên cho CẢ câu chuyện, tối đa 6 nhân vật.")
+        text = llm.prompt("direct_scenes", **{k: v for k, v in rules.items() if k != "tone"}, title=script.title, story=story,
+                          cast_task=task, count=len(part), first=part[0].n,
+                          scenes=json.dumps([{"n": s.n, "hình": s.visual_prompt} for s in part], ensure_ascii=False))
+        got = llm.ask_json(text, Directions, conf)
+        cast, music = cast or got.cast, music or got.music
+        by_n = {d.n: d for d in got.scenes}
+        for s in part:
+            d = by_n.get(s.n)
+            scenes.append(s if d is None else s.model_copy(update={
+                "stage": d.stage or s.stage, "mood": d.mood if d.mood in MOODS else s.mood,
+                "on_screen_text": s.on_screen_text or (d.on_screen_text or "").strip()[:60] or None,
+                "visual_prompt": s.visual_prompt if s.visual_prompt != "-" else d.visual_prompt or "-"}))
+    data = script.model_dump()
+    data.update(cast=[m.model_dump() for m in cast] or data["cast"], music=music, scenes=[s.model_dump() for s in scenes])
+    return Script.model_validate(data)
+
+
+def writing_rules(session: Session) -> dict:
+    """The parts of the prompts about storytelling and staging, shared by every way of writing."""
+    return dict(tone=TONES[cfg.get(session, "content.tone")], directing=direction.rules(), moods=", ".join(MOODS),
+                music=" | ".join(direction.MUSIC), cast_json=direction.CAST_JSON, stage_json=direction.STAGE_JSON)
+
+
 def generate(session: Session, video: Video, instruction: str | None) -> Script:
     channel = session.get(Channel, video.channel_id) if video.channel_id else default_channel(session)
     conf = cfg.content_model(session)
@@ -219,19 +344,22 @@ def generate(session: Session, video: Video, instruction: str | None) -> Script:
     words = formats.words_for(seconds, *voice)
     lo = max(formats.words_for(fmt.min_sec, *voice), round(words * 0.88))
     hi = min(formats.words_for(fmt.max_sec, *voice), round(words * 1.12))
+    rules = writing_rules(session)
     base = current_script(session, video)
+    if base is not None and video.trend_source == "import" and instruction in (None, REWRITE_ALL):
+        return direct_script(base, conf, rules)  # the person's own words: new pictures only
     if base is not None and instruction and instruction != REWRITE_ALL:
         if len(base.scenes) > 15:
-            text = llm.prompt("patch_script", instruction=instruction,
+            text = llm.prompt("patch_script", **rules, instruction=instruction,
                               script=json.dumps(base.model_dump(exclude={"summary"}), ensure_ascii=False))
             return apply_patch(base, llm.ask_json(text, ScriptPatch, conf))
-        text = llm.prompt("edit_script", niche=channel.niche, instruction=instruction, min_words=lo, max_words=hi,
+        text = llm.prompt("edit_script", **rules, niche=channel.niche, instruction=instruction, min_words=lo, max_words=hi,
                           script=json.dumps(base.model_dump(), ensure_ascii=False, indent=1))
         return llm.ask_json(text, Script, conf)
     idea = video.idea or "tự chọn góc phù hợp"
     if instruction:
         idea += f"\nYêu cầu thêm của người duyệt: {instruction}"
-    parts = dict(niche=channel.niche, trend_title=video.trend_title, trend_context=trend_context(session, video),
+    parts = dict(**rules, niche=channel.niche, trend_title=video.trend_title, trend_context=trend_context(session, video),
                  idea=idea, story=story_context(session, video))
     if fmt.long:
         return write_long(parts, conf, seconds, words)

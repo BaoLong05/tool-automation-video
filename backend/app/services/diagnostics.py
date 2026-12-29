@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlmodel import Session
 
 from ..media import tts
-from . import llm
+from . import claude_code, llm
 from . import settings as cfg
 from .production import resolved_conf
 
@@ -44,7 +44,11 @@ def test_group(session: Session, group: str) -> str:
     conf = resolved_conf(session)
     if group == "content":
         model = cfg.content_model(session)
+        by_plan = model[0].startswith("claude_code/")
+        plan = claude_code.check_plan(refresh=True) if by_plan else ""
         llm.ask_json('Trả về đúng JSON {"ok": "xin chào"} và không gì khác.', Ping, model, attempts=1)
+        if by_plan:
+            return f"Claude hoạt động bằng gói {plan} ({model[0].split('/')[1]}), không dùng API key."
         return f"AI viết content hoạt động ({model[0]})."
     if group == "voice":
         with tempfile.TemporaryDirectory() as d:
@@ -52,8 +56,8 @@ def test_group(session: Session, group: str) -> str:
         return f"Giọng đọc hoạt động ({conf['tts.provider']}, {dur:.1f} giây)."
     if group == "image":
         p = conf["image.provider"]
-        if p == "builtin":
-            return "Linh vật vẽ sẵn không cần kiểm tra."
+        if p in ("builtin", "cartoon"):
+            return "Hoạt hình vẽ ngay trên máy, không cần kiểm tra."
         if p == "comfyui":
             r = _get(conf["image.comfyui_url"].rstrip("/") + "/system_stats", {})
             if r.status_code != 200:

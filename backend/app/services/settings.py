@@ -11,16 +11,26 @@ from typing import Any
 
 from sqlmodel import Session
 
+from ..media import delivery
 from ..models import Setting
 
 PREFIX = "cfg:"
+# From Vbee's public API documentation (Get list voices). Other codes go in "tts.vbee_other".
+VBEE_VOICES = [["hn_male_phuthang_stor80dt_48k-fhg", "Nam Bắc - Anh Khôi (kể chuyện)"], ["hn_male_phuthang_news65dt_44k-fhg", "Nam Bắc - Anh Khôi (tin tức)"],
+               ["hn_male_manhdung_news_48k-fhg", "Nam Bắc - Mạnh Dũng (tin tức)"], ["hn_male_thanhlong_talk_48k-fhg", "Nam Bắc - Thanh Long (trò chuyện)"],
+               ["sg_male_minhhoang_full_48k-fhg", "Nam Nam Bộ - Minh Hoàng"], ["sg_male_trungkien_vdts_48k-fhg", "Nam Nam Bộ - Trung Kiên"],
+               ["sg_male_chidat_ebook_48k-phg", "Nam Nam Bộ - Chí Đạt (sách nói)"], ["hue_male_duyphuong_full_48k-fhg", "Nam Huế - Duy Phương"],
+               ["hn_female_ngochuyen_full_48k-fhg", "Nữ Bắc - Ngọc Huyền"], ["hn_female_maiphuong_vdts_48k-fhg", "Nữ Bắc - Mai Phương"],
+               ["hn_female_hermer_stor_48k-fhg", "Nữ Bắc - Ngọc Lan (kể chuyện)"], ["sg_female_lantrinh_vdts_48k-fhg", "Nữ Nam Bộ - Lan Trinh"],
+               ["sg_female_thaotrinh_full_48k-fhg", "Nữ Nam Bộ - Thảo Trinh"], ["hue_female_huonggiang_full_48k-fhg", "Nữ Huế - Hương Giang"]]
 
 # Each field: key, group, label, type (text|secret|select|number|bool|textarea), default, options, env, help
 FIELDS: list[dict[str, Any]] = [
     # ---- content (scripts) ----
     {"key": "content.provider", "group": "content", "label": "Nhà cung cấp AI viết content", "type": "select",
-     "default": "anthropic", "env": "LLM_PROVIDER:provider",
-     "options": [["anthropic", "Claude (Anthropic, trả phí)"],
+     "default": "claude_code", "env": "LLM_PROVIDER:provider",
+     "options": [["claude_code", "Claude - gói Pro/Max của bạn (qua Claude Code, không cần API key)"],
+                 ["anthropic", "Claude API (cần API key, trả theo lượng dùng)"],
                  ["gemini", "Google Gemini (có gói miễn phí)"], ["openai", "OpenAI"], ["groq", "Groq (có gói miễn phí)"],
                  ["openrouter", "OpenRouter"], ["ollama", "Ollama - chạy trên máy (miễn phí)"]]},
     {"key": "content.model", "group": "content", "label": "Tên model", "type": "text", "default": "",
@@ -29,12 +39,16 @@ FIELDS: list[dict[str, Any]] = [
              "gemini-2.5-flash, gpt-4o-mini, "
              "llama-3.3-70b-versatile, qwen2.5:7b (Ollama)."},
     {"key": "content.api_key", "group": "content", "label": "API key", "type": "secret", "default": "",
-     "env": "LLM_API_TOKEN", "help": "Không cần với Ollama."},
+     "env": "LLM_API_TOKEN", "help": "Không cần với Ollama và gói Claude Pro/Max."},
     {"key": "content.base_url", "group": "content", "label": "Địa chỉ server (chỉ Ollama/tùy chỉnh)",
      "type": "text", "default": "", "help": "Ollama mặc định: http://localhost:11434"},
     {"key": "content.topic_model", "group": "content", "label": "Model chọn chủ đề (nên dùng loại rẻ)",
      "type": "text", "default": "",
      "help": "Để trống = tự chọn model rẻ: claude-haiku-5-5 với Claude; nhà cung cấp khác dùng chung model ở trên."},
+    {"key": "content.tone", "group": "content", "label": "Giọng kể chuyện", "type": "select", "default": "drama",
+     "options": [["drama", "Kịch tính: xung đột, leo thang, cú lật"], ["suspense", "Hồi hộp, bí ẩn"],
+                 ["funny", "Hài, nhẹ nhàng"]],
+     "help": "Áp dụng cho kịch bản viết mới hoặc viết lại."},
     {"key": "content.suggest_every_hours", "group": "content", "label": "Tự gợi ý chủ đề mỗi … giờ",
      "type": "number", "default": 12,
      "help": "Mỗi lần gợi ý là một lần gọi AI. 0 = tắt, chỉ gợi ý khi bạn bấm nút hoặc gõ /suggest."},
@@ -42,11 +56,23 @@ FIELDS: list[dict[str, Any]] = [
     {"key": "tts.provider", "group": "voice", "label": "Giọng đọc", "type": "select", "default": "supertonic",
      "options": [["supertonic", "Supertonic 3 - chạy trên máy (miễn phí, 10 giọng)"],
                  ["gemini", "Google Gemini TTS - diễn cảm nhất (có gói miễn phí)"],
+                 ["vbee", "Vbee - giọng Việt chuyên nghiệp (cần gói trả phí của Vbee)"],
                  ["vieneu", "VieNeu-TTS v3 - giọng Việt chạy trên máy (miễn phí, nên có GPU)"],
                  ["elevenlabs", "ElevenLabs (trả phí)"], ["azure", "Azure Speech - Hoài My, Nam Minh"],
                  ["openai", "OpenAI TTS (trả phí)"], ["piper", "Piper - giọng cũ (miễn phí, rất nhẹ)"]]},
-    {"key": "tts.supertonic_voice", "group": "voice", "label": "Giọng Supertonic", "type": "select", "default": "F5",
-     "options": [[f"{g}{i}", f"{'Nữ' if g == 'F' else 'Nam'} {i}"] for g in "FM" for i in range(1, 6)],
+    {"key": "tts.character", "group": "voice", "label": "Chất giọng", "type": "select", "default": delivery.DEFAULT,
+     "options": [[k, v[0]] for k, v in delivery.CHARACTERS.items()],
+     "help": "Biến tấu áp dụng cho mọi giọng. Bấm Nghe thử để so sánh."},
+    {"key": "tts.vbee_app_id", "group": "voice", "label": "Vbee App ID", "type": "text", "default": "",
+     "help": "Tạo ứng dụng tại studio.vbee.vn/apps để lấy App ID và Token."},
+    {"key": "tts.vbee_token", "group": "voice", "label": "Vbee Token", "type": "secret", "default": ""},
+    {"key": "tts.vbee_voice", "group": "voice", "label": "Giọng Vbee", "type": "select",
+     "default": "hn_male_phuthang_stor80dt_48k-fhg", "options": VBEE_VOICES},
+    {"key": "tts.vbee_other", "group": "voice", "label": "Mã giọng Vbee khác (tùy chọn)", "type": "text", "default": "",
+     "help": "Dán mã của giọng bất kỳ trong tài khoản Vbee. Để trống = dùng giọng chọn ở trên."},
+    {"key": "tts.supertonic_voice", "group": "voice", "label": "Giọng Supertonic", "type": "select", "default": "M2",
+     "options": [[f"M{i}", f"Nam {i} ({d})"] for i, d in enumerate(("cao, sáng", "trầm, nhiều cảm xúc", "trầm, đọc nhanh", "trung", "trầm nhất, điềm tĩnh"), 1)]
+                + [[f"F{i}", f"Nữ {i}"] for i in range(1, 6)],
      "help": "Bấm Nghe thử để chọn giọng hợp với kênh. Lần đầu tự tải khoảng 130 MB."},
     {"key": "tts.gemini_api_key", "group": "voice", "label": "Gemini API key", "type": "secret", "default": "",
      "help": "Lấy tại aistudio.google.com/apikey. Để trống = dùng key Gemini ở phần viết content (nếu có). "
@@ -91,13 +117,14 @@ FIELDS: list[dict[str, Any]] = [
     {"key": "tts.openai_voice", "group": "voice", "label": "Giọng OpenAI", "type": "text", "default": "nova",
      "help": "Ví dụ: alloy, nova, shimmer, echo, onyx."},
     # ---- images ----
-    {"key": "image.provider", "group": "image", "label": "Hình minh họa", "type": "select", "default": "builtin",
-     "options": [["builtin", "Linh vật hoạt hình vẽ sẵn (miễn phí, không cần GPU)"],
+    {"key": "image.provider", "group": "image", "label": "Hình minh họa", "type": "select", "default": "cartoon",
+     "options": [["cartoon", "Phim hoạt hình kịch tính: nhân vật diễn, bối cảnh, máy quay (miễn phí, không cần GPU)"],
+                 ["builtin", "Linh vật đứng yên + bảng chữ (kiểu cũ, miễn phí)"],
                  ["comfyui", "ComfyUI - AI trên máy (miễn phí, cần cài ComfyUI)"],
                  ["openai", "OpenAI Images (trả phí)"], ["replicate", "Replicate (trả phí, nhiều model)"]]},
     {"key": "image.style", "group": "image", "label": "Phong cách ảnh (thêm vào mọi prompt)", "type": "textarea",
-     "default": "flat 2D cartoon illustration, simple shapes, bold outlines, bright pastel colors, "
-                "clean background, no text, vertical composition"},
+     "default": "cinematic dramatic illustration, strong rim light, deep shadows, dynamic camera angle, "
+                "intense emotion, rich colors, no text, vertical composition"},
     {"key": "image.comfyui_url", "group": "image", "label": "Địa chỉ ComfyUI", "type": "text",
      "default": "http://127.0.0.1:8188"},
     {"key": "image.comfyui_checkpoint", "group": "image", "label": "Checkpoint ComfyUI", "type": "text",
@@ -129,8 +156,8 @@ FIELDS: list[dict[str, Any]] = [
      "default": "{\"aspect_ratio\": \"9:16\"}"},
     # ---- render ----
     {"key": "render.music", "group": "render", "label": "Nhạc nền", "type": "select", "default": "folder",
-     "options": [["folder", "Lấy ngẫu nhiên từ thư mục data/music (nếu có), không có thì nhạc nhẹ tự tạo"],
-                 ["synth", "Nhạc nhẹ tự tạo"], ["none", "Không nhạc"]]},
+     "options": [["folder", "Lấy ngẫu nhiên từ thư mục data/music (nếu có), không có thì nhạc tự tạo theo câu chuyện"],
+                 ["synth", "Nhạc tự tạo theo câu chuyện (căng, buồn, bí ẩn…)"], ["none", "Không nhạc"]]},
     {"key": "render.mascot_color", "group": "render", "label": "Màu linh vật", "type": "text", "default": "#ff9f45"},
     # ---- publishing (shown on the Channels page) ----
     {"key": "youtube.client_id", "group": "youtube", "label": "Client ID", "type": "text", "default": ""},
@@ -170,6 +197,7 @@ GROUPS = [
 ]
 BY_KEY = {f["key"]: f for f in FIELDS}
 DEFAULT_MODELS = {"gemini": "gemini-2.5-flash", "openai": "gpt-4o-mini", "anthropic": "claude-sonnet-5-6",
+                  "claude_code": "claude-sonnet-5-6",
                   "groq": "llama-3.3-70b-versatile", "openrouter": "google/gemini-2.5-flash",
                   "ollama": "qwen2.5:7b"}
 
@@ -184,7 +212,7 @@ def _env(field: dict) -> Any:
         return None
     if part:  # "provider/model" split, e.g. LLM_PROVIDER=openai/gpt-4o-mini
         provider, _, model = raw.partition("/")
-        if provider != "ollama" and not os.getenv("LLM_API_TOKEN", "").strip().strip('"').strip("'"):
+        if provider not in ("ollama", "claude_code") and not os.getenv("LLM_API_TOKEN", "").strip().strip('"').strip("'"):
             return None  # untouched .env template (provider but no key): use the app's own default
         return provider if part == "provider" else (model or None)
     return raw
@@ -274,7 +302,7 @@ def update(session: Session, values: dict[str, Any]) -> list[str]:
     return changed
 
 
-CHEAP_MODELS = {"anthropic": "claude-haiku-5-5"}
+CHEAP_MODELS = {"anthropic": "claude-haiku-5-5", "claude_code": "claude-haiku-5-5"}
 
 
 def topic_model(session: Session) -> tuple[str, str | None, str | None]:
@@ -299,6 +327,8 @@ def content_model(session: Session) -> tuple[str, str | None, str | None]:
     if provider == "ollama":
         base = base or "http://localhost:11434"
         key = None
+    if provider == "claude_code":  # signed in through the CLI; a saved API key stays saved but is not used
+        key = base = None
     return f"{provider}/{model}", key, base
 
 
