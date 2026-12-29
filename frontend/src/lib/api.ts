@@ -134,7 +134,17 @@ export interface Video {
   updated_at: string;
 }
 
-export const MOODS = ["happy", "relaxed", "shocked", "bored", "worried", "wired", "proud", "shrug"] as const;
+export const MOODS = ["happy", "relaxed", "shocked", "bored", "worried", "wired", "proud", "shrug", "angry", "sad", "cry", "love", "evil", "laugh"] as const;
+
+/** Directions for the drama cartoon. The word lists live in backend/app/media/direction.py. */
+export interface Stage {
+  location: string;
+  light: string;
+  camera: string;
+  actors: { id: string; mood: string; [key: string]: unknown }[];
+  speaker: string | null;
+  effects: string[];
+}
 
 export interface Scene {
   n: number;
@@ -143,6 +153,7 @@ export interface Scene {
   visual_kind: "image" | "video";
   on_screen_text: string | null;
   mood: string;
+  stage?: Stage | null;
 }
 
 export interface Script {
@@ -152,6 +163,16 @@ export interface Script {
   hook: string;
   scenes: Scene[];
   cta: string;
+  cast?: { id: string; [key: string]: unknown }[];
+  music?: string;
+}
+
+/** What the app understood from a pasted script. */
+export interface ScriptPreview {
+  title: string;
+  words: number;
+  seconds: number;
+  scenes: { n: number; narration: string; has_visual: boolean }[];
 }
 
 export interface Revision {
@@ -214,6 +235,10 @@ export const api = {
   video: (id: number) => request<{ video: Video; revisions: Revision[] }>(`/api/videos/${id}`),
   newVideo: (body: { title: string; idea?: string; write_now?: boolean; format?: string; target_sec?: number | null }) =>
     request<Video>("/api/videos", { method: "POST", body: JSON.stringify(body) }),
+  previewScript: (body: { text: string; title?: string }) =>
+    request<ScriptPreview>("/api/scripts/preview", { method: "POST", body: JSON.stringify(body) }),
+  importScript: (body: { text: string; title?: string; format: string }) =>
+    request<Video>("/api/videos/import", { method: "POST", body: JSON.stringify(body) }),
   action: (id: number, body: { action: Action; revision?: number; instruction?: string }) =>
     request<{ ok: boolean; message: string }>(`/api/videos/${id}/actions`, {
       method: "POST",

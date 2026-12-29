@@ -1,5 +1,6 @@
 """Scene visuals. Each provider writes an image (or a short clip) for one scene.
 
+cartoon   - nothing to fetch: the renderer acts the scene out (media/stage.py; free, no GPU)
 builtin   - nothing to fetch: the renderer draws the mascot scene itself (free, no GPU)
 comfyui   - local Stable Diffusion through ComfyUI's HTTP API (free, uses your GPU)
 openai    - OpenAI Images API (paid)
@@ -166,7 +167,7 @@ def make_scene_visual(scene: dict, idx: int, workdir: Path, conf: dict, use_clip
     else:
         warn = None
     provider = conf["image.provider"]
-    if provider == "builtin":
+    if provider in ("builtin", "cartoon"):
         return {"kind": "builtin", "path": None, "warning": warn}
     out = workdir / f"img_{idx}.png"
     if provider == "comfyui":

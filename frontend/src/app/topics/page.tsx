@@ -52,7 +52,7 @@ function TopicsPage() {
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[380px_1fr]">
         <div className="space-y-4">
-          <NewIdea
+          <NewVideo
             onCreated={(v) => {
               setSelected(v.id);
               refresh();
@@ -74,7 +74,7 @@ function TopicsPage() {
                       <StatusBadge status={v.status} />
                     </div>
                     <p className="mt-0.5 line-clamp-1 text-xs text-muted">
-                      {v.trend_source === "manual" ? "Ý tưởng của bạn" : "Từ xu hướng"}
+                      {v.trend_source === "manual" ? "Ý tưởng của bạn" : v.trend_source === "import" ? "Kịch bản của bạn" : "Từ xu hướng"}
                       {v.score != null && `, điểm ${Math.round(v.score)}`}, {fmtTime(v.updated_at)}
                     </p>
                   </button>
@@ -101,12 +101,119 @@ function TopicsPage() {
   );
 }
 
-function NewIdea({ onCreated }: { onCreated: (v: Video) => void }) {
+function NewVideo({ onCreated }: { onCreated: (v: Video) => void }) {
+  const [mode, setMode] = useState<"idea" | "script">("idea");
+  const [text, setText] = useState("");
+  return (
+    <Card className="space-y-3 p-4">
+      <div role="radiogroup" aria-label="Cách làm video" className="grid grid-cols-2 gap-1 rounded-xl bg-sunken p-1">
+        {([["idea", "Từ ý tưởng"], ["script", "Kịch bản có sẵn"]] as const).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={mode === id}
+            onClick={() => setMode(id)}
+            className={`rounded-lg px-2 py-2 text-sm font-bold ${mode === id ? "bg-accent text-onaccent" : "hover:brightness-95"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {mode === "idea" ? (
+        <NewIdea onCreated={onCreated} onScript={(t) => { setText(t); setMode("script"); }} />
+      ) : (
+        <ImportScript text={text} setText={setText} onCreated={onCreated} />
+      )}
+    </Card>
+  );
+}
+
+/** Paste a finished script: every spoken word stays, the AI only directs the pictures. */
+function ImportScript({ text, setText, onCreated }: { text: string; setText: (t: string) => void; onCreated: (v: Video) => void }) {
+  const [title, setTitle] = useState("");
+  const [format, setFormat] = useState("youtube_long");
+  const chosen = useFormats().find((f) => f.id === format);
+  const [settled, setSettled] = useState(text); // checked half a second after the last change
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(text), 500);
+    return () => clearTimeout(t);
+  }, [text]);
+  const ready = settled.trim().length > 20;
+  const preview = useQuery({
+    queryKey: ["script-preview", settled],
+    queryFn: () => api.previewScript({ text: settled }),
+    enabled: ready,
+    retry: false,
+    gcTime: 60_000,
+  });
+  const p = ready && settled === text ? preview.data : undefined;
+  const create = useMutation({
+    mutationFn: () => api.importScript({ text, title: title.trim() || undefined, format }),
+    onSuccess: (v) => {
+      setText("");
+      setTitle("");
+      onCreated(v);
+    },
+  });
+  const outside = p && chosen && (p.seconds < chosen.min_sec * 0.9 || p.seconds > chosen.max_sec * 1.1);
+  return (
+    <div className="space-y-2.5">
+      <p className="text-[13px] text-muted">
+        Dán cả kịch bản vào đây. Tool giữ nguyên lời đọc, AI chỉ chọn nhân vật, bối cảnh và máy quay.
+      </p>
+      <textarea
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        aria-label="Kịch bản có sẵn"
+        placeholder={"Cảnh 1\nLời đọc: …\nPrompt: …\n\nCảnh 2\nLời đọc: …\n\n(hoặc văn bản thường, tool tự chia cảnh)"}
+        rows={8}
+        className={inputCls}
+      />
+      <input
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+        maxLength={110}
+        aria-label="Tiêu đề"
+        placeholder={p ? `Tiêu đề: ${p.title}` : "Tiêu đề, để trống thì lấy trong kịch bản"}
+        className={inputCls}
+      />
+      {p && (
+        <details className="rounded-xl bg-sunken p-3 text-sm">
+          <summary>
+            <b>{p.scenes.length} cảnh</b>, {p.words.toLocaleString("vi-VN")} từ, dài khoảng {fmtLen(p.seconds)}. Bấm để xem
+          </summary>
+          <ol className="mt-2 max-h-72 space-y-1.5 overflow-y-auto text-[13px]">
+            {p.scenes.map((s) => (
+              <li key={s.n}>
+                <b>{s.n}.</b> {s.narration}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+      {ready && settled === text && preview.isError && <ErrorBox msg={(preview.error as Error).message} />}
+      <FormatPicker value={format} onChange={(f) => setFormat(f.id)} />
+      {outside && (
+        <p className="text-[13px] font-medium text-accent-strong">
+          Kịch bản dài khoảng {fmtLen(p.seconds)}, ngoài khoảng của {chosen.label}. Vẫn dựng đủ, nhưng nên chọn loại video khác.
+        </p>
+      )}
+      <Button onClick={() => create.mutate()} disabled={!p || create.isPending}>
+        {create.isPending ? "Đang tạo…" : "Dùng kịch bản này"}
+      </Button>
+      {create.isError && <ErrorBox msg={(create.error as Error).message} />}
+    </div>
+  );
+}
+
+function NewIdea({ onCreated, onScript }: { onCreated: (v: Video) => void; onScript: (text: string) => void }) {
   const [title, setTitle] = useState("");
   const [idea, setIdea] = useState("");
   const [format, setFormat] = useState("tiktok");
   const [sec, setSec] = useState<number | null>(null);
   const chosen = useFormats().find((f) => f.id === format);
+  const looksLikeScript = (idea.match(/(Cảnh|Scene)\s+\d+/gi)?.length ?? 0) >= 3;
   const create = useMutation({
     mutationFn: () => api.newVideo({ title, idea: idea || undefined, write_now: true, format, target_sec: sec }),
     onSuccess: (v) => {
@@ -116,8 +223,7 @@ function NewIdea({ onCreated }: { onCreated: (v: Video) => void }) {
     },
   });
   return (
-    <Card className="space-y-2.5 p-4">
-      <h2 className="font-bold">Làm video từ ý tưởng của bạn</h2>
+    <div className="space-y-2.5">
       <input
         value={title}
         onChange={(e) => setTitle(e.target.value)}
@@ -133,13 +239,21 @@ function NewIdea({ onCreated }: { onCreated: (v: Video) => void }) {
         rows={2}
         className={inputCls}
       />
+      {looksLikeScript && (
+        <div className="space-y-2 rounded-xl bg-sunken p-3 text-sm">
+          <p>Đây có vẻ là kịch bản hoàn chỉnh. Ở mục này AI sẽ viết lại thành kịch bản khác.</p>
+          <Button small variant="secondary" onClick={() => { onScript(idea); setIdea(""); }}>
+            Giữ nguyên kịch bản của tôi
+          </Button>
+        </div>
+      )}
       <FormatPicker value={format} onChange={(f) => { setFormat(f.id); setSec(null); }} />
       {chosen && <LengthSlider format={chosen} value={sec} onChange={setSec} />}
       <Button onClick={() => create.mutate()} disabled={title.trim().length < 2 || create.isPending}>
         {create.isPending ? "Đang tạo…" : "AI viết kịch bản"}
       </Button>
       {create.isError && <ErrorBox msg={(create.error as Error).message} />}
-    </Card>
+    </div>
   );
 }
 
@@ -224,7 +338,7 @@ function VideoDetail({ video, onChanged }: { video: Video; onChanged: () => void
             {video.current_revision > 0 && `, bản ${video.current_revision}`}
           </p>
           <h2 className="break-words text-2xl font-black">{video.trend_title}</h2>
-          {video.idea && <p className="mt-1 text-sm text-muted">Góc hài: {video.idea}</p>}
+          {video.idea && <p className="mt-1 text-sm line-clamp-4 break-words text-muted">Ý tưởng: {video.idea}</p>}
         </div>
         <StatusBadge status={video.status} />
       </div>
@@ -244,7 +358,7 @@ function VideoDetail({ video, onChanged }: { video: Video; onChanged: () => void
               Dựng video
             </Button>
             <Button variant="secondary" icon="retry" onClick={() => act.mutate({ action: "rewrite" })} disabled={act.isPending}>
-              Viết lại khác hẳn
+              {video.trend_source === "import" ? "Chỉ đạo lại hình" : "Viết lại khác hẳn"}
             </Button>
           </>
         )}
@@ -283,7 +397,7 @@ function VideoDetail({ video, onChanged }: { video: Video; onChanged: () => void
       )}
 
       {(video.status === "suggested" || video.status === "script_ready") && <FormatRow video={video} onChanged={onChanged} />}
-      {busy && <p className="text-sm font-medium text-accent-strong">AI đang viết… trang sẽ tự cập nhật.</p>}
+      {busy && <p className="text-sm font-medium text-accent-strong">{video.trend_source === "import" ? "AI đang chọn nhân vật, bối cảnh, máy quay. Lời đọc của bạn giữ nguyên." : "AI đang viết…"} Trang sẽ tự cập nhật.</p>}
       {detail.isLoading && <p className="text-sm text-muted">Đang tải kịch bản…</p>}
 
       {draft && (

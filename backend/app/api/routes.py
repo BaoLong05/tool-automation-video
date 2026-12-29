@@ -17,7 +17,7 @@ from ..db import get_session
 from ..models import Account, Autopilot, Job, Notification, TrendSnapshot, Video, VideoRevision, utcnow
 from ..services.actions import ActionError, apply_action
 from ..services.notify import notify
-from ..services import autopilot, formats, oauth
+from ..services import autopilot, formats, oauth, script_import
 from ..services import settings as cfg
 from ..services.diagnostics import test_group, voice_sample
 from ..services.channels import default_channel
@@ -230,6 +230,46 @@ def create_video(req: NewVideoRequest, session: Session = Depends(get_session)):
     if req.write_now:
         apply_action(session, v.id, "make", source="web")
         session.refresh(v)
+    return v
+
+
+class ImportRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=400_000)
+    title: str = Field(default="", max_length=110)
+    format: str = formats.DEFAULT
+    targets: Optional[list[str]] = None
+
+
+def _parse_import(req: ImportRequest) -> Script:
+    try:
+        return script_import.parse(req.text, req.title.strip())
+    except ValueError as e:
+        raise HTTPException(400, str(e).splitlines()[0][:300])
+
+
+@router.post("/scripts/preview")
+def preview_import(req: ImportRequest, session: Session = Depends(get_session)):
+    """What the app understood from a pasted script, before anything is created."""
+    s = _parse_import(req)
+    words = sum(len(x.narration.split()) for x in s.scenes)
+    per_sec = formats.words_for(1000, cfg.get(session, "tts.provider"), float(cfg.get(session, "tts.speed") or 1)) / 1000
+    return {"title": s.title, "words": words, "seconds": round(words / per_sec),
+            "scenes": [{"n": x.n, "narration": x.narration, "has_visual": x.visual_prompt != "-"} for x in s.scenes]}
+
+
+@router.post("/videos/import", status_code=201)
+def import_video(req: ImportRequest, session: Session = Depends(get_session)):
+    """A video from a finished script: the words stay as they are, the AI only directs the pictures."""
+    s = _parse_import(req)
+    v = Video(channel_id=default_channel(session).id, trend_source="import", trend_item_id=f"import:{utcnow().timestamp()}",
+              trend_title=s.title, title=s.title, caption=s.caption, hashtags=s.hashtags, format=_format(req.format),
+              targets=_targets(req.targets), current_revision=1)
+    session.add(v)
+    session.flush()
+    session.add(VideoRevision(video_id=v.id, revision=1, script=s.model_dump(), source="import"))
+    session.commit()
+    apply_action(session, v.id, "make", source="web")
+    session.refresh(v)
     return v
 
 

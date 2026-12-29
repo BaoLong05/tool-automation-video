@@ -59,7 +59,7 @@ def create_video(session: Session, plan: Autopilot, slot: datetime | None, key: 
     video = None
     if plan.mode == "trend":  # take the best topic the AI already picked and nobody has used
         video = session.exec(select(Video).where(Video.status == "suggested", Video.autopilot_id.is_(None),
-                                                 Video.trend_source != "manual")
+                                                 Video.trend_source.not_in(["manual", "import"]))
                              .order_by(Video.score.desc(), Video.id.desc()).limit(1)).first()
     if video is None:
         video = Video(channel_id=ch.id, trend_source="autopilot", trend_item_id=key, trend_title=plan.name)

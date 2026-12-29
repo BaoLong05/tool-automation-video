@@ -127,7 +127,7 @@ Vào **Cài đặt AI & key** (http://localhost:3000/settings). Chọn nhà cung
 |---|---|---|
 | Viết content | Gemini / Groq (gói free, cần key miễn phí), Ollama chạy trên máy | Gói Claude Pro/Max (mặc định, không cần key), Claude API, OpenAI, OpenRouter… |
 | Giọng đọc | Supertonic 3 chạy trên máy (10 giọng, tự tải ~130 MB lần đầu), VieNeu-TTS v3 (`pip install vieneu`, nên có GPU), Gemini TTS (gói free, cần key), Piper | Gemini TTS, ElevenLabs, Azure Speech, OpenAI TTS |
-| Hình minh họa | Linh vật hoạt hình vẽ sẵn (không cần GPU), ComfyUI trên máy | OpenAI Images, Replicate |
+| Hình ảnh | Phim hoạt hình kịch tính vẽ trên máy (mặc định, không cần GPU), linh vật kiểu cũ, ComfyUI trên máy | OpenAI Images, Replicate |
 | Clip video AI | (tắt) | Replicate (model text-to-video tùy chọn) |
 
 - **ComfyUI:** mở ComfyUI trước, nhập tên checkpoint (vd `dreamshaper_8.safetensors`). Muốn dùng workflow riêng: Export (API) trong ComfyUI rồi nhập đường dẫn file, dùng `%PROMPT%`, `%NEGATIVE%`, `%SEED%`, `%WIDTH%`, `%HEIGHT%`, `%CHECKPOINT%` làm chỗ điền.
@@ -156,6 +156,32 @@ Khởi động lại backend và worker, vào **Cài đặt AI & key** → **AI 
 - Thu thập trend (YouTube, Google Trends) không dùng AI. Nguồn TikTok có dùng AI để đọc trang.
 - **Chọn chủ đề** dùng model rẻ (mặc định `claude-haiku-5-5` với Claude), tối đa 12 giờ một lần, mỗi trend chỉ gửi một lần. Chỉnh ở Cài đặt → AI viết content; đặt 0 để tắt tự động.
 - **Viết / sửa kịch bản** dùng `claude-sonnet-5-6`, chỉ chạy khi bạn yêu cầu.
+
+### Phim hoạt hình kịch tính
+
+Claude viết kịch bản như đạo diễn: khai báo **dàn nhân vật** (`cast`) và chỉ đạo từng cảnh (`stage`): bối cảnh, ánh sáng, máy quay, ai làm gì, cảm xúc đổi ra sao khi có cú lật, hiệu ứng. Máy của bạn dựng thành phim, không cần GPU, không tốn API:
+
+- Mỗi cảnh tự cắt thành nhiều cú máy 1,5–3 giây theo chỗ ngắt của giọng đọc (toàn cảnh, cận mặt, phản ứng).
+- Nhân vật cử động, chớp mắt, nhép miệng theo giọng đọc. Chữ đập vào màn hình đúng lúc cao trào.
+- Tiếng động và nhạc nền tự tạo theo câu chuyện. Có file trong `data/music/` thì dùng file đó.
+
+Chỉnh ở **Cài đặt**: *Giọng kể chuyện* (kịch tính, hồi hộp, hài) và *Hình minh họa*. Ở trang **Chủ đề & kịch bản** sửa được bối cảnh, ánh sáng, máy quay từng cảnh. Kịch bản cũ vẫn dựng được (tool tự đoán bối cảnh), nhưng nên bấm **Viết lại** để có chỉ đạo đầy đủ.
+
+Thêm bối cảnh: `backend/app/media/sets.py`; nhân vật, động tác: `toon.py`; từ vựng cho Claude: `direction.py`.
+
+### Dùng kịch bản có sẵn
+
+**Chủ đề & kịch bản** → **Kịch bản có sẵn**: dán cả kịch bản, xem tool hiểu thành mấy cảnh, dài bao lâu, rồi bấm **Dùng kịch bản này**. Lời đọc giữ nguyên từng chữ; Claude chỉ chọn nhân vật, bối cảnh, máy quay (khoảng 14 cảnh mỗi lượt gọi).
+
+- Kịch bản chia cảnh: mỗi cảnh bắt đầu bằng `Cảnh 1`, có `Lời đọc:`, không bắt buộc `Prompt:`, `Âm thanh:`, `Chữ trên màn hình:`. Tool tự tạo tiếng động nên bỏ qua phần `Âm thanh:`.
+- Văn bản thường: tool tự chia cảnh theo đoạn và câu.
+- Nút **Chỉ đạo lại hình** đổi hình, không đổi lời. Muốn sửa lời thì sửa tay từng cảnh hoặc nhờ AI sửa bằng lời.
+
+### Giọng đọc và chất giọng
+
+**Cài đặt** → **Giọng đọc**: chọn giọng, rồi chọn **Chất giọng** (kể chuyện, trailer phim, hồi hộp, phát thanh viên, trẻ trung). Bấm **Nghe thử** để so sánh. Chất giọng áp dụng cho mọi nhà cung cấp; giọng Supertonic còn được đọc từng câu, có khoảng nghỉ và nhịp riêng.
+
+**Vbee:** chọn *Vbee* ở ô Giọng đọc, tạo ứng dụng tại https://studio.vbee.vn/apps rồi dán App ID và Token. API cần gói trả phí của Vbee. Giọng khác trong tài khoản: dán mã giọng vào ô *Mã giọng Vbee khác*.
 
 ### Các trang
 

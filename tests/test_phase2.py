@@ -71,7 +71,7 @@ def test_build_renders_video_and_notifies(session, monkeypatch, tmp_path):
     out = tmp_path / v.output_path
     assert out.exists() and out.stat().st_size > 10_000 and v.duration_sec > 2
     n = session.exec(select(Notification).where(Notification.kind == "video_ready")).one()
-    assert "bản 1" in n.text and "hình builtin" in n.text
+    assert "bản 1" in n.text and "hình cartoon" in n.text
     # stale produce job for an old revision is skipped
     from backend.app.services.production import run_produce_job
     assert "skipped" in run_produce_job(session, v.id, revision=0 + 99)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import logging
 import re
 import shutil
@@ -20,6 +21,7 @@ import numpy as np
 import requests
 
 from ..config import ROOT
+from . import delivery
 
 log = logging.getLogger("tts")
 MODELS_DIR = ROOT / "data" / "models" / "piper"
@@ -28,7 +30,7 @@ SUPERTONIC = "sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
 SUPERTONIC_DIR = ROOT / "data" / "models" / "supertonic"
 SUPERTONIC_URL = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/{SUPERTONIC}.tar.bz2"
 SUPERTONIC_VOICES = ["F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5"]
-SUPERTONIC_PACE = 1.25  # the model reads slowly; this is a natural storytelling pace at speed 1.0
+SUPERTONIC_PACE = 1.12  # the model reads slowly; with our own pauses this gives about 3.5 words a second
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 _voices: dict[str, object] = {}
 _lock = threading.Lock()  # local models are loaded once and used by one call at a time
@@ -128,7 +130,7 @@ def ensure_supertonic() -> Path:
     return target
 
 
-def supertonic(text: str, out: Path, voice: str, speed: float) -> float:
+def supertonic(text: str, out: Path, voice: str, speed: float, character: str = "natural") -> float:
     try:
         import sherpa_onnx as so
     except ImportError:
@@ -146,12 +148,17 @@ def supertonic(text: str, out: Path, voice: str, speed: float) -> float:
             _voices["supertonic"] = so.OfflineTts(so.OfflineTtsConfig(
                 model=so.OfflineTtsModelConfig(supertonic=model, num_threads=4)))
         g = so.GenerationConfig()
-        g.sid, g.num_steps, g.speed = SUPERTONIC_VOICES.index(voice), 12, SUPERTONIC_PACE * max(speed, 0.5)
+        g.sid, g.num_steps = SUPERTONIC_VOICES.index(voice), 16
         g.extra["lang"] = "vi"
-        audio = _voices["supertonic"].generate(text, g)
-    if not len(audio.samples):
-        raise TTSError("Supertonic không tạo được âm thanh")
-    return _finish(out, np.array(audio.samples, np.float32) * 32767, audio.sample_rate)
+        _, _, stretch, rate, _ = delivery.get(character)
+        parts = []
+        for phrase in delivery.phrases(text) or [text]:  # one sentence at a time, each at its own pace
+            g.speed = SUPERTONIC_PACE * max(speed, 0.5) * rate * delivery.pace(phrase)
+            audio = _voices["supertonic"].generate(phrase, g)
+            if not len(audio.samples):
+                raise TTSError("Supertonic không tạo được âm thanh")
+            parts.append((phrase, np.array(audio.samples, np.float32) * 32767))
+    return _finish(out, delivery.join(parts, audio.sample_rate, stretch), audio.sample_rate)
 
 
 # ---------------- VieNeu-TTS v3 Turbo (local, free, best on a GPU) ----------------
@@ -230,6 +237,70 @@ def azure(text: str, out: Path, api_key: str, region: str, voice: str, speed: fl
     return _finish(out, pcm, sr)
 
 
+# ---------------- Vbee (Vietnamese voices, needs a paid plan for the API) ----------------
+VBEE = "https://api.vbee.vn/v1/tts"
+VBEE_WEBHOOK = "https://example.invalid/vbee"  # their API insists on one; we ask for the result ourselves instead
+
+
+def vbee_login(app_id: str, token: str) -> tuple[str, str]:
+    """Tidy up what was pasted, and explain the usual mistakes before Vbee answers with a bare 401."""
+    app_id, token = (re.sub(r"[\s\"'\u200b\ufeff]+", "", re.sub(r"^\s*bearer\s+", "", v or "", flags=re.I)) for v in (app_id, token))
+    if app_id.startswith("eyJ") and not token.startswith("eyJ"):
+        app_id, token = token, app_id  # pasted into each other's box
+    if not app_id or not token:
+        raise TTSError("Chưa nhập App ID và Token của Vbee (Cài đặt → Giọng đọc). Tạo tại https://studio.vbee.vn/apps")
+    if not (app_id + token).isascii() or "..." in token or "*" in token:
+        raise TTSError("Token hoặc App ID Vbee bị che hoặc có ký tự lạ. Hãy bấm nút sao chép ở studio.vbee.vn/apps rồi dán lại.")
+    if token == app_id:
+        raise TTSError("Ô Token và ô App ID của Vbee đang giống nhau. Đây là hai mã khác nhau.")
+    if token.startswith("eyJ"):  # a JWT carries its own expiry date
+        parts = token.split(".")
+        try:
+            data = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+            exp = data.get("exp")
+        except (ValueError, IndexError, AttributeError):
+            parts, exp = [], None
+        if len(parts) != 3 or not parts[2]:
+            raise TTSError("Token Vbee bị thiếu, có thể do sao chép chưa hết. Token đầy đủ gồm 3 đoạn nối bằng dấu chấm.")
+        if isinstance(exp, (int, float)) and exp < time.time():
+            raise TTSError(f"Token Vbee đã hết hạn ngày {time.strftime('%d/%m/%Y', time.localtime(exp))}. "
+                           "Hãy tạo ứng dụng mới tại https://studio.vbee.vn/apps")
+    return app_id, token
+
+
+def vbee(text: str, out: Path, app_id: str, token: str, voice: str, speed: float, timeout: float = 300) -> float:
+    """Official batch API: the one that has the male voices."""
+    app_id, token = vbee_login(app_id, token)
+    head = {"Authorization": f"Bearer {token}", "App-Id": app_id}
+    r = _post("Vbee", VBEE, headers=head, json={"text": text, "mode": "async", "voiceCode": voice, "outputFormat": "wav",
+                                                 "speed": round(min(max(speed, 0.25), 1.9), 2), "webhookUrl": VBEE_WEBHOOK})
+    rid = (r.json() or {}).get("requestId")
+    if not rid:
+        raise TTSError(f"Vbee không nhận yêu cầu: {r.text[:200]}")
+    t0 = time.time()
+    while True:
+        try:
+            g = requests.get(f"{VBEE}/requests/{quote(str(rid), safe='')}", headers=head, timeout=60)
+            d = g.json() if g.status_code == 200 else {}
+        except (requests.RequestException, ValueError):
+            d = {}  # a hiccup while waiting: ask again
+        if d.get("status") == "COMPLETED" and str(d.get("audioLink", "")).startswith("https://"):
+            break
+        if d.get("status") in ("FAILED", "FAILURE"):
+            raise TTSError(f"Vbee không tạo được giọng: {(d.get('error') or {}).get('message') or d.get('error_message') or 'không rõ lý do'}")
+        if time.time() - t0 > timeout:
+            raise TTSError("Vbee xử lý quá lâu, hãy thử lại sau")
+        time.sleep(1.5)
+    try:
+        a = requests.get(d["audioLink"], timeout=180)  # no token here: the link is on a file server
+    except requests.RequestException as e:
+        raise TTSError(f"Không tải được âm thanh từ Vbee: {type(e).__name__}") from None
+    if a.status_code != 200 or a.content[:4] != b"RIFF":
+        raise TTSError(f"Vbee trả về file âm thanh không đọc được ({a.status_code})")
+    pcm, sr = _decode(a.content, 48000)
+    return _finish(out, pcm, sr)
+
+
 # ---------------- shared ----------------
 def _post(name: str, url: str, **kw) -> requests.Response:
     """POST that waits out rate limits (free tiers allow only a few calls a minute)."""
@@ -238,14 +309,19 @@ def _post(name: str, url: str, **kw) -> requests.Response:
             r = requests.post(url, timeout=180, **kw)
         except requests.RequestException as e:
             raise TTSError(f"Không kết nối được {name}: {type(e).__name__}") from None
-        if r.status_code == 200:
+        if r.status_code // 100 == 2:
             return r
         if r.status_code != 429 or wait is None:
             break
         log.info("%s báo quá nhiều lượt gọi, chờ %s giây", name, wait)
         time.sleep(wait)
     hint = {401: " (key không đúng)", 403: " (key không đủ quyền)", 429: " (hết lượt gọi, thử lại sau hoặc đổi giọng)"}
-    raise TTSError(f"{name} lỗi {r.status_code}{hint.get(r.status_code, '')}: {r.text[:200]}")
+    if name == "Vbee" and r.status_code in (401, 403):
+        raise TTSError("Vbee từ chối đăng nhập (401). Kiểm tra: App ID và Token phải thuộc cùng một ứng dụng, còn hạn, "
+                       "và tài khoản có gói trả phí dùng được API. Cách nhanh nhất: tạo ứng dụng mới tại "
+                       "https://studio.vbee.vn/apps rồi dán lại cả hai mã.")
+    detail = "" if r.text.lstrip().startswith("<") else f": {r.text[:200]}"  # an HTML error page helps nobody
+    raise TTSError(f"{name} lỗi {r.status_code}{hint.get(r.status_code, '')}{detail}")
 
 
 def _decode(raw: bytes, sr: int) -> tuple[np.ndarray, int]:
@@ -295,6 +371,20 @@ def clean(text: str) -> str:
 
 
 def synthesize(text: str, out: Path, conf: dict) -> float:
+    """Read the text with the chosen voice, then give it the chosen character."""
+    dur = _speak(text, out, conf)
+    name = conf.get("tts.character") or "natural"
+    if delivery.get(name)[4]:
+        import imageio_ffmpeg
+        pcm, sr = read_wav(out)
+        try:
+            dur = write_wav(out, delivery.colour(pcm, sr, name, imageio_ffmpeg.get_ffmpeg_exe()), sr)
+        except RuntimeError as e:
+            raise TTSError(str(e)) from None
+    return dur
+
+
+def _speak(text: str, out: Path, conf: dict) -> float:
     provider = conf["tts.provider"]
     speed = float(conf.get("tts.speed") or 1.0)
     text = clean(text)
@@ -310,8 +400,11 @@ def synthesize(text: str, out: Path, conf: dict) -> float:
     if provider == "azure":
         return azure(text, out, conf.get("tts.azure_api_key") or "", conf["tts.azure_region"],
                      conf["tts.azure_voice"], speed)
+    if provider == "vbee":
+        return vbee(text, out, (conf.get("tts.vbee_app_id") or "").strip(), (conf.get("tts.vbee_token") or "").strip(),
+                    (conf.get("tts.vbee_other") or "").strip() or conf["tts.vbee_voice"], speed)
     if provider == "vieneu":
         return vieneu(text, out, (conf.get("tts.vieneu_voice") or "").strip(), speed)
     if provider == "piper":
         return piper(text, out, conf["tts.piper_voice"], speed)
-    return supertonic(text, out, conf["tts.supertonic_voice"], speed)
+    return supertonic(text, out, conf["tts.supertonic_voice"], speed, conf.get("tts.character") or "natural")

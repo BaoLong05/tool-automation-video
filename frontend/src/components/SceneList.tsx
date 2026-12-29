@@ -12,7 +12,29 @@ import { viAccessibility } from "@/lib/dnd";
 
 const MOOD_LABEL: Record<string, string> = {
   happy: "Vui", relaxed: "Thư giãn", shocked: "Sốc", bored: "Chán", worried: "Lo lắng", wired: "Phê cà phê", proud: "Tự hào", shrug: "Bó tay",
+  angry: "Tức giận", sad: "Buồn", cry: "Khóc", love: "Yêu", evil: "Gian xảo", laugh: "Cười lớn",
 };
+/** The parts of the stage directions worth changing by hand. */
+const STAGING: { key: "location" | "light" | "camera"; label: string; options: Record<string, string> }[] = [
+  {
+    key: "location", label: "Bối cảnh",
+    options: {
+      office: "Văn phòng", street: "Đường phố", rooftop: "Sân thượng", bedroom: "Phòng ngủ", living_room: "Phòng khách", restaurant: "Quán ăn",
+      classroom: "Lớp học", hospital: "Bệnh viện", palace: "Cung điện", stage: "Sân khấu", forest: "Rừng", cyber: "Thế giới số", shop: "Cửa hàng", void: "Nền trừu tượng",
+    },
+  },
+  {
+    key: "light", label: "Ánh sáng",
+    options: { day: "Ban ngày", sunset: "Hoàng hôn", night: "Đêm", danger: "Đỏ nguy hiểm", cold: "Xanh lạnh", dream: "Mơ màng", neon: "Neon", dark: "Tối" },
+  },
+  {
+    key: "camera", label: "Máy quay",
+    options: {
+      push_in: "Tiến lại gần", pull_out: "Lùi ra xa", pan_left: "Lia trái", pan_right: "Lia phải", tilt_up: "Ngước lên",
+      crash_zoom: "Zoom giật", dutch: "Nghiêng máy", handheld: "Cầm tay rung", static: "Đứng yên",
+    },
+  },
+];
 const MIN = 3;
 const MAX = 200;
 
@@ -73,6 +95,13 @@ export default function SceneList({ scenes, onChange, readOnly }: { scenes: Scen
   );
 }
 
+/** The scene's feeling is also what its first actor plays. */
+function withMood(s: Scene, mood: string): Partial<Scene> {
+  if (!s.stage?.actors.length) return { mood };
+  const [first, ...rest] = s.stage.actors;
+  return { mood, stage: { ...s.stage, actors: [{ ...first, mood }, ...rest] } };
+}
+
 function SceneCard({ id, index, scene: s, readOnly, onPatch, onRemove }: {
   id: number; index: number; scene: Scene; readOnly: boolean; onPatch: (p: Partial<Scene>) => void; onRemove?: () => void;
 }) {
@@ -104,12 +133,26 @@ function SceneCard({ id, index, scene: s, readOnly, onPatch, onRemove }: {
         <textarea aria-label={`Lời đọc cảnh ${index + 1}`} value={s.narration} rows={3} placeholder="Lời đọc của cảnh…" onChange={(e) => onPatch({ narration: e.target.value })} className={inputCls} />
         <div className="space-y-2">
           <input aria-label={`Chữ trên màn hình cảnh ${index + 1}`} value={s.on_screen_text ?? ""} placeholder="Chữ trên màn hình…" onChange={(e) => onPatch({ on_screen_text: e.target.value })} className={`${inputCls} font-bold`} />
-          <select aria-label={`Biểu cảm linh vật cảnh ${index + 1}`} value={s.mood} onChange={(e) => onPatch({ mood: e.target.value })} className={inputCls}>
+          <select aria-label={`Cảm xúc cảnh ${index + 1}`} value={s.mood} onChange={(e) => onPatch(withMood(s, e.target.value))} className={inputCls}>
             {MOODS.map((m) => (
               <option key={m} value={m}>{MOOD_LABEL[m]}</option>
             ))}
           </select>
         </div>
+        {s.stage && (
+          <div className="grid gap-2 sm:grid-cols-3 md:col-span-2">
+            {STAGING.map(({ key, label, options }) => (
+              <label key={key} className="text-[13px] text-muted">
+                {label}
+                <select value={s.stage?.[key]} onChange={(e) => s.stage && onPatch({ stage: { ...s.stage, [key]: e.target.value } })} className={`${inputCls} mt-1`}>
+                  {Object.entries(options).map(([v, name]) => (
+                    <option key={v} value={v}>{name}</option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+        )}
         <details className="text-[13px] text-muted md:col-span-2">
           <summary>Mô tả hình cho AI vẽ (tiếng Anh)</summary>
           <input aria-label={`Mô tả hình cảnh ${index + 1}`} value={s.visual_prompt} onChange={(e) => onPatch({ visual_prompt: e.target.value })} className={`${inputCls} mt-1.5`} />

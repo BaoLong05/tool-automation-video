@@ -56,8 +56,8 @@ def test_group(session: Session, group: str) -> str:
         return f"Giọng đọc hoạt động ({conf['tts.provider']}, {dur:.1f} giây)."
     if group == "image":
         p = conf["image.provider"]
-        if p == "builtin":
-            return "Linh vật vẽ sẵn không cần kiểm tra."
+        if p in ("builtin", "cartoon"):
+            return "Hoạt hình vẽ ngay trên máy, không cần kiểm tra."
         if p == "comfyui":
             r = _get(conf["image.comfyui_url"].rstrip("/") + "/system_stats", {})
             if r.status_code != 200:
